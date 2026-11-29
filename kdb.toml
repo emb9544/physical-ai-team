@@ -4,7 +4,7 @@
 # A local server. Ollama is shown; llama.cpp, vLLM, SGLang and LM Studio serve the same API.
 # OpenRouter configuration
 base_url = "https://openrouter.ai/api/v1"
-model = "google/gemma-4-31b-it:free"
+model = "baidu/ernie-5.5-flash-preview:free"
 context = 32768
 api_key_env = "OPENROUTER_API_KEY"
 
