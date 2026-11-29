@@ -73,6 +73,22 @@ def extract(agent: Agent[Chunk, ChunkFacts], pdf: Path, pages: list[int], prompt
     return agent.run_sync(prompt, deps=Chunk(pdf, pages)).output
 
 
+
+def remove_duplicate_facts(facts: list[Fact]) -> list[Fact]:
+    unique_facts = []
+    seen = set()
+
+    for fact in facts:
+        fact_key = fact.model_dump_json()
+
+        if fact_key not in seen:
+            seen.add(fact_key)
+            unique_facts.append(fact)
+
+    return unique_facts
+
+
+
 def register(ctx: Context, pdf: Path, origin: str | None = None) -> Paper:
     """The PDF in kdb.media. Registering the same file again changes nothing."""
     pdf = Path(pdf).absolute()
@@ -87,6 +103,7 @@ def ingest(ctx: Context, pdf: Path, agent: Agent[Chunk, ChunkFacts], context: in
     for chunk, prompt in pdf_chunks(paper.pdf, pages_per_chunk):
         guard.check(prompt, context)
         facts += extract(agent, paper.pdf, chunk.pages, prompt).facts
+        facts = remove_duplicate_facts(facts)
     rows = write_rows(ctx, paper, facts)
     return Ingested(paper, facts, rows, check(ctx, rows))
 
