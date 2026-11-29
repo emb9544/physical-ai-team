@@ -1,0 +1,15 @@
+# Python environment
+.venv/
+__pycache__/
+*.pyc
+
+# API keys and secrets
+.env
+.env.*
+!.env.example
+
+# Local DuckLake database
+/lake/
+
+# Mac system files
+.DS_Store

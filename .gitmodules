@@ -1,0 +1,3 @@
+[submodule "kdb"]
+	path = kdb
+	url = https://github.com/emb9544/physical-ai-team-kdb.git
