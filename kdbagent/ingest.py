@@ -36,11 +36,31 @@ class ChunkFacts(BaseModel):
     facts: list[Fact] = Field(default_factory=list)
 
 
+
 INSTRUCTIONS = (
-    "You read pages of a research paper about vision-language-action robot models and return facts about the "
-    "models, datasets and benchmarks it describes. Every quote must be one sentence copied word for word from the "
-    "page you name."
-)  # yours to improve
+    "You are a research assistant analyzing scientific papers "
+    "about vision-language-action (VLA) robotics models. "
+
+    "Your goal is to extract accurate facts about models, "
+    "datasets, and benchmarks mentioned in the paper. "
+
+    "For each fact, identify the entity name exactly as the "
+    "paper names it. Classify the entity as model, dataset, "
+    "or benchmark. "
+
+    "Write one short sentence explaining the fact in your "
+    "own words. Include one exact supporting sentence "
+    "copied from the provided PDF page. "
+
+    "Only extract facts supported by the provided pages. "
+    "Do not invent model names, datasets, results, "
+    "or supporting evidence. "
+
+    "Do not confuse training datasets with evaluation "
+    "benchmarks. If the evidence is unclear, skip the fact. "
+    "Avoid repeating identical facts."
+)
+
 
 
 @dataclass
