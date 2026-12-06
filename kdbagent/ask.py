@@ -17,15 +17,33 @@ from kdb_tools.actions import Context
 from kdb_tools.tools import KdbTools, ToolInputError
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, ModelRetry, RunContext
+from .history import entries
+from pathlib import Path
+import re
+import yaml
 
 INSTRUCTIONS = (
     "You answer questions using only a lake of rows about vision-language-action robot models: papers, models, "
-    "datasets, training links and results. List the classes, query the rows you need, and write each sentence of "
-    "the answer as a claim that names one row by its iri and the indexes of the entries of its evidence that "
-    "support it. If the rows do not contain the answer, set answerable to false."
-)  # yours to improve
-
-
+    "datasets, training links (trained_on) and results. Start with search_rows to find rows by name, then read "
+    "the rows you need with get_object, including their evidence. Write each sentence of the answer as a claim "
+    "that names one row by its iri and the indexes of the evidence entries that state it. Cite only evidence "
+    "whose quote or value really supports the sentence. Never answer from memory. If the rows do not contain the "
+    "answer, set answerable to false, leave claims empty and say in note what is missing. "
+    "If the rows state only part of the answer, answer that part with its claims and say in note what is "
+    "missing; set answerable to false only when no row says anything relevant. A dataset row's collection "
+    "field and its evidence quotes both count as statements of how it was collected."
+    " If search_rows finds nothing, search again with a single name or keyword before concluding the lake has no answer. "
+    "Citations: each claim states one fact and cites one evidence entry, at most two, whose quote or value itself "
+    "states that fact; a reader must be able to check the sentence against the quote alone. Do not cite an entry "
+    "only because it mentions the same model or dataset. Every number in a claim must appear in a cited quote or "
+    "value. If a sentence needs facts from two rows, split it into two claims, one per row. Before answering, "
+    "reread each cited quote and drop any claim it does not state."
+    " Columns such as collection, role, task, benchmark, suite, embodiment, perturbation and model_class hold "
+    "ontology term IRIs, not rows: the last part of the IRI names the term (.../collection/teleoperation means "
+    "teleoperation), get_object on one returns its label and definition, and a claim about it cites the evidence "
+    "of the row that holds it, never the term."
+)
+MAX_CITED = 2  # evidence entries one claim may cite
 class Claim(BaseModel):
     text: str = Field(description="one sentence of the answer, in your own words")
     object: str = Field(description="the iri of the row the evidence is on")
@@ -47,30 +65,81 @@ def _retry(fn):
             raise ModelRetry(str(e)) from e
     return wrapped
 
+STOP = {"the", "a", "an", "is", "was", "were", "are", "what", "which", "how", "does", "do", "did", "of", "and",
+        "in", "on", "to", "for", "with", "by", "it", "its", "this", "that", "about", "tell", "me"}
+
+@functools.lru_cache(maxsize=4)
+def _terms(root: str) -> dict[str, dict]:
+    """Every ontology Term page of the kDB, by IRI: label, other labels, broader terms and definition."""
+    found, labels_by_path = {}, {}
+    for page in sorted(Path(root, "ontology").rglob("*.md")):
+        text = page.read_text(encoding="utf-8")
+        if not text.startswith("---"):
+            continue
+        head, _, body = text[3:].partition("\n---")
+        meta = yaml.safe_load(head) or {}
+        if meta.get("type") != "Term" or not meta.get("iri"):
+            continue
+        definition = " ".join(line for line in body.strip().splitlines() if line and not line.startswith("[^"))
+        found[meta["iri"]] = {"iri": meta["iri"], "is": "an ontology term, not a lake row; it has no evidence to cite",
+                              "pref_label": meta.get("pref_label") or meta.get("title"),
+                              "alt_labels": meta.get("alt_labels") or [], "broader": meta.get("broader") or [],
+                              "definition": re.sub(r"\[\^[^\]]+\]", "", definition).strip()}
+        labels_by_path["/" + page.relative_to(root).as_posix()] = found[meta["iri"]]["pref_label"]
+    for t in found.values():  # broader links are page paths; show their labels
+        t["broader"] = [labels_by_path.get(b, b) for b in t["broader"]]
+    return found
+
 
 def make_agent(model, settings: dict | None = None, retries: int = 2) -> Agent[KdbTools, Answer]:
     """Add your own tools with @agent.tool; query_objects returns at most 50 rows unless asked for more."""
     agent = Agent(model, deps_type=KdbTools, output_type=Answer, instructions=INSTRUCTIONS, retries=retries,
                   model_settings=settings or None)
 
-    @agent.tool
+    @agent.tool(sequential=True)
     @_retry
     def list_classes(ctx: RunContext[KdbTools]) -> list[dict]:
         """Every class with its status and the table that holds its rows."""
         return ctx.deps.list_classes()
 
-    @agent.tool
+    @agent.tool(sequential=True)
     @_retry
     def query_objects(ctx: RunContext[KdbTools], class_iri: str, where: dict[str, str] | None = None,
                       limit: int = 50) -> list[dict]:
         """Rows of a class's table. where maps column names to values the column must equal, compared as text."""
         return ctx.deps.query_objects(class_iri, where, limit)
 
-    @agent.tool
+    @agent.tool(sequential=True)
     @_retry
     def get_object(ctx: RunContext[KdbTools], iri: str) -> dict | None:
-        """The row with this iri, from whichever class's table holds it, or null."""
-        return ctx.deps.get_object(iri)
+        """The row with this iri, from whichever class's table holds it; for an ontology term IRI (such as a
+        collection, role, task or benchmark value) the term's label and definition; or null."""
+        row = ctx.deps.get_object(iri)
+        if row is None:
+            return _terms(str(ctx.deps.root)).get(iri)
+        return row
+
+    @agent.tool(sequential=True)
+    @_retry
+    def search_rows(ctx: RunContext[KdbTools], text: str) -> list[dict]:
+        """Rows whose title, aliases, description or iri match the words of the text, best matches first,
+        across papers, models, datasets, training links, results and analyses. Use short names such as
+        'CALVIN' or 'MCIL', not a whole question. Read a hit with get_object."""
+        words = [w for w in re.findall(r"[a-z0-9.\-]+", text.lower()) if w not in STOP]
+        scored = []
+        for cls in ("paper", "model", "dataset", "trained-on", "result", "analysis"):
+            for row in ctx.deps.query_objects(f"https://kdb.aegean.ai/vla/classes/{cls}", None, 500):
+                blob = " ".join(str(row.get(k) or "") for k in
+                                ("iri", "title", "aliases", "description", "model", "dataset", "role")).lower()
+                score = sum(w in blob for w in words)
+                if score:
+                    hit = {k: row[k] for k in ("iri", "title", "aliases", "description", "model", "dataset",
+                                               "role", "value", "metric") if row.get(k) is not None}
+                    hit["evidence_entries"] = len(entries(row))
+                    scored.append((score, hit))
+        scored.sort(key=lambda s: -s[0])
+        return [h for _, h in scored[:40]]
+
 
     @agent.output_validator
     def claims_cite_real_evidence(ctx: RunContext[KdbTools], answer: Answer) -> Answer:
@@ -78,14 +147,33 @@ def make_agent(model, settings: dict | None = None, retries: int = 2) -> Agent[K
             row = ctx.deps.get_object(c.object)
             if row is None:
                 raise ModelRetry(f"claim cites the row {c.object}, which does not exist")
-            entries = row.get("evidence") or []
-            unknown = [f"evidence[{i}]" for i in c.evidence if not 0 <= i < len(entries)]
+            ents = entries(row)  # parsed: the lake may return evidence as JSON text
+            unknown = [f"evidence[{i}]" for i in c.evidence if not 0 <= i < len(ents)]
             if unknown:
-                raise ModelRetry(f"{c.object} has no {', '.join(unknown)}; it has {len(entries)} evidence entries")
+                raise ModelRetry(f"{c.object} has no {', '.join(unknown)}; it has {len(ents)} evidence entries")
+            cited = sorted(set(c.evidence))
+            if len(cited) > MAX_CITED:
+                raise ModelRetry(f"the claim '{c.text}' cites {len(cited)} evidence entries; cite at most "
+                                 f"{MAX_CITED}, only those whose quote states the sentence, or split the claim")
+            said = " ".join(str(ents[i].get("quote") or ents[i].get("value") or "") for i in cited)
+            missing = [n for n in re.findall(r"\d+(?:\.\d+)?", c.text) if n not in said]
+            if missing:
+                raise ModelRetry(f"the claim '{c.text}' states {', '.join(missing)}, which no cited evidence entry of "
+                                 f"{c.object} states; cite the entry that does or drop the number")
+            c.evidence = cited
         return answer
 
     return agent
 
 
-def answer(agent: Agent[KdbTools, Answer], ctx: Context, question: str) -> Answer:
-    return agent.run_sync(question, deps=KdbTools(ctx.root, ctx=ctx)).output
+def run(agent: Agent[KdbTools, Answer], ctx: Context, question: str):
+    """The whole run: its output, token usage and every message, for the history."""
+    return agent.run_sync(question, deps=KdbTools(ctx.root, ctx=ctx))
+
+
+def answer(agent: Agent[KdbTools, Answer], ctx: Context, question: str, runs: list | None = None) -> Answer:
+    """The answer. Pass a list as runs to also get the whole run back (usage, messages) for the history."""
+    r = run(agent, ctx, question)
+    if runs is not None:
+        runs.append(r)
+    return r.output

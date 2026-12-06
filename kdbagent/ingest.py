@@ -22,14 +22,91 @@ from kdb_tools.actions.objects import RegisterMedia
 from kdb_tools.agent import Chunk, Quote, extraction_agent, pdf_chunks
 from kdb_tools.media import sha256_of
 from kdb_tools.tools import Checked, KdbTools
+from kdb_tools.annotate import highlight
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
+import json
+import re
+import time
+import hashlib
+import pdfplumber
+from kdb_tools.actions.objects import UpsertObjects
+from kdb_tools.locate import find_quote
+from pydantic_ai.usage import UsageLimits
 
+
+CLASS = {
+    "paper": "https://kdb.aegean.ai/vla/classes/paper",
+    "model": "https://kdb.aegean.ai/vla/classes/model",
+    "dataset": "https://kdb.aegean.ai/vla/classes/dataset",
+    "trained_on": "https://kdb.aegean.ai/vla/classes/trained-on",
+    "result": "https://kdb.aegean.ai/vla/classes/result",
+    
+}
+
+COLLECTION = {
+    "human-collected": "https://kdb.aegean.ai/datasets/collection/human-collected",
+    "pooled": "https://kdb.aegean.ai/datasets/collection/pooled",
+    "programmatically-generated": "https://kdb.aegean.ai/datasets/collection/programmatically-generated",
+    "simulated": "https://kdb.aegean.ai/datasets/collection/simulated",
+    "cross-embodiment-pooling": "https://kdb.aegean.ai/vla-datasets/collection/cross-embodiment-pooling",
+    "scripted-policy": "https://kdb.aegean.ai/vla-datasets/collection/scripted-policy",
+    "simulated-teleoperation": "https://kdb.aegean.ai/vla-datasets/collection/simulated-teleoperation",
+    "teleoperation": "https://kdb.aegean.ai/vla-datasets/collection/teleoperation",
+}
+
+ROLE = {
+    "pretraining": "https://kdb.aegean.ai/datasets/roles/pretraining",
+    "fine-tuning": "https://kdb.aegean.ai/datasets/roles/fine-tuning",
+    "co-training": "https://kdb.aegean.ai/datasets/roles/co-training",
+    "cross-embodiment-pretraining": "https://kdb.aegean.ai/vla-datasets/roles/cross-embodiment-pretraining",
+    "lora-fine-tuning": "https://kdb.aegean.ai/vla-datasets/roles/lora-fine-tuning",
+    "web-data-co-fine-tuning": "https://kdb.aegean.ai/vla-datasets/roles/web-data-co-fine-tuning",
+}
+
+R = "https://kdb.aegean.ai/robotics/"
+TASK = {k: f"{R}tasks/{k}" for k in ["articulated-object-manipulation", "folding", "long-horizon-manipulation",
+        "manipulation", "pick-and-place", "pushing", "stacking", "sweeping"]}
+BENCHMARK = {k: f"{R}benchmarks/{k}" for k in ["calvin", "libero-90", "libero-goal", "libero-long",
+             "libero-object", "libero-plus", "libero-spatial", "libero", "simpler"]}
+EMBODIMENT = {k: f"{R}embodiments/{k}" for k in ["aloha", "franka-panda", "google-robot", "widowx-250"]}
+PERTURBATION = {k: f"{R}perturbations/{k}" for k in ["background-texture", "camera-viewpoint",
+                "language-instruction", "light-conditions", "object-layout", "perturbation",
+                "robot-initial-state", "sensor-noise"]}
+TaskName = Literal["articulated-object-manipulation", "folding", "long-horizon-manipulation", "manipulation",
+                   "pick-and-place", "pushing", "stacking", "sweeping"]
+BenchmarkName = Literal["calvin", "libero-90", "libero-goal", "libero-long", "libero-object", "libero-plus",
+                        "libero-spatial", "libero", "simpler"]
+EmbodimentName = Literal["aloha", "franka-panda", "google-robot", "widowx-250"]
+PerturbationName = Literal["background-texture", "camera-viewpoint", "language-instruction", "light-conditions",
+                           "object-layout", "perturbation", "robot-initial-state", "sensor-noise"]
 
 class Fact(Quote):
     entity: str = Field(description="the model, dataset or benchmark the sentence is about, named as the paper names it")
-    kind: Literal["model", "dataset", "benchmark"]
+    kind: Literal["model", "dataset", "benchmark", "result"]
     sentence: str = Field(description="one sentence in your own words that the quote supports")
+    collection: list[Literal["human-collected", "pooled", "programmatically-generated", "simulated",
+                             "cross-embodiment-pooling", "scripted-policy", "simulated-teleoperation",
+                             "teleoperation"]] = Field(
+        default_factory=list,
+        description="for a dataset fact only: how the data was collected, chosen only if this quote says so; "
+                    "otherwise leave it empty")
+    trained_on: str | None = Field(
+        default=None,
+        description="for a model fact only: the dataset this quote says the model was trained on, named as the "
+                    "paper names it; otherwise leave empty")
+    role: Literal["pretraining", "fine-tuning", "co-training", "cross-embodiment-pretraining",
+                  "lora-fine-tuning", "web-data-co-fine-tuning"] | None = Field(
+        default=None, description="how the model uses that dataset; set only together with trained_on") 
+    value: float | None = Field(default=None, description="for a result fact only: the number the quote reports")
+    metric: str | None = Field(default=None, description="for a result fact only: what the number measures, such as 'success rate (%)'")
+    task: TaskName | None = Field(default=None, description="the task, only if this quote states it")
+    benchmark: BenchmarkName | None = Field(default=None, description="for a result fact only: the benchmark")
+    suite: BenchmarkName | None = Field(default=None, description="for a result fact only: the suite of the benchmark, if any")
+    embodiment: EmbodimentName | None = Field(default=None, description="the robot, only if this quote names it; any fact kind may carry it")    
+    perturbation: PerturbationName | None = Field(default=None, description="for a result fact only: the perturbation applied, if any")
+    trials: int | None = Field(default=None, description="for a result fact only: the number of trials, only if stated")   
+    
 
 
 class ChunkFacts(BaseModel):
@@ -58,7 +135,17 @@ INSTRUCTIONS = (
 
     "Do not confuse training datasets with evaluation "
     "benchmarks. If the evidence is unclear, skip the fact. "
-    "Avoid repeating identical facts."
+    "Avoid repeating identical facts. "
+    "Never take a quote from the reference list, the acknowledgments, "
+    "a figure caption or a table caption."
+    " For a model fact, if the quote says which dataset the model was trained on, fill trained_on and role; "
+    "otherwise leave both empty."
+    " A result fact has kind 'result', the model's name as entity, and a quote that states the number. Fill "
+    "value, metric, task, benchmark and embodiment only from terms the page supports; if it does not state them, "
+    "do not make a result fact. Fill trials only if the paper says how many."
+    " Separately, whenever the paper names the robot it uses or evaluates on (for example a Franka Emika Panda "
+    "arm or a WidowX), emit one fact for that sentence with kind 'benchmark', the benchmark or system as entity, "
+    "and embodiment filled. Do the same for the task type if one sentence states it."
 )
 
 
@@ -86,11 +173,24 @@ class Ingested:
 def make_agent(model, root: Path | None = None, settings: dict | None = None) -> Agent[Chunk, ChunkFacts]:
     """The chunk agent. Given the kDB root, it can also call find_quote, find_value, find_cell and check_pages
     from kdb-tools, so it can look a quote up before it answers instead of being sent back."""
-    return extraction_agent(model, ChunkFacts, INSTRUCTIONS, root=root, settings=settings)
+    return extraction_agent(model, ChunkFacts, INSTRUCTIONS, root=root, settings=settings, retries=6)
 
 
-def extract(agent: Agent[Chunk, ChunkFacts], pdf: Path, pages: list[int], prompt: str) -> ChunkFacts:
-    return agent.run_sync(prompt, deps=Chunk(pdf, pages)).output
+def extract(agent: Agent[Chunk, ChunkFacts], pdf: Path, pages: list[int], prompt: str) -> ChunkFacts | None:
+    for wait in (20, 45, 90, None):
+        try:
+            return agent.run_sync(prompt, deps=Chunk(pdf, pages),
+                                  usage_limits=UsageLimits(request_limit=150)).output
+        except Exception as e:
+            msg = str(e)
+            low = msg.lower()
+            if "request_limit" in low or ("retries" in low and ("exceeded" in low or "maximum" in low)):
+                print(f"skipping pages {pages}: the model could not give checkable evidence")
+                return None
+            if wait is None or not ("429" in msg or "finish_reason" in msg or "Invalid response" in msg):
+                raise
+            print(f"transient model error, waiting {wait}s: {msg[:80]}")
+            time.sleep(wait)
 
 
 
@@ -119,11 +219,26 @@ def register(ctx: Context, pdf: Path, origin: str | None = None) -> Paper:
 def ingest(ctx: Context, pdf: Path, agent: Agent[Chunk, ChunkFacts], context: int, pages_per_chunk: int = 3,
            origin: str | None = None) -> Ingested:
     paper = register(ctx, pdf, origin)
-    facts: list[Fact] = []
-    for chunk, prompt in pdf_chunks(paper.pdf, pages_per_chunk):
-        guard.check(prompt, context)
-        facts += extract(agent, paper.pdf, chunk.pages, prompt).facts
-        facts = remove_duplicate_facts(facts)
+    cache = Path("facts-cache") / f"{paper.arxiv_id}.json"
+    if cache.exists():
+        facts = [Fact.model_validate(x) for x in json.loads(cache.read_text())]
+    else:
+        facts: list[Fact] = []
+        part = Path("facts-cache") / paper.arxiv_id
+        part.mkdir(parents=True, exist_ok=True)
+        for chunk, prompt in pdf_chunks(paper.pdf, pages_per_chunk):
+            f = part / f"{chunk.pages[0]}.json"
+            if f.exists():
+                got = [Fact.model_validate(x) for x in json.loads(f.read_text())]
+            else:
+                guard.check(prompt, context)
+                res = extract(agent, paper.pdf, chunk.pages, prompt)
+                if res is None:
+                    continue  # skipped chunk: not cached, so a rerun tries it again
+                got = res.facts
+                f.write_text(json.dumps([x.model_dump() for x in got]))
+            facts = remove_duplicate_facts(facts + got)
+        cache.write_text(json.dumps([x.model_dump() for x in facts]))
     rows = write_rows(ctx, paper, facts)
     return Ingested(paper, facts, rows, check(ctx, rows))
 
@@ -134,12 +249,188 @@ def check(ctx: Context, rows: list[str]) -> Checked:
     Name each row <table>/<iri>: that is the path of every finding on it."""
     return KdbTools(ctx.root, ctx=ctx).check_pages(rows) if rows else Checked()
 
+def slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+TABLE = {"paper": "papers", "model": "models", "dataset": "datasets", "trained_on": "trained_on", "result": "results"}
+
+
+def canonical(name: str) -> tuple[str, str, str | None]:
+    """(key, full name, acronym). 'Foo Bar (FB)' and 'FB' share a key, and so do 'X' and 'X Dataset'."""
+    name = re.sub(r"\s+(dataset|benchmark|model)$", "", name.strip(), flags=re.I) or name.strip()
+    full, short = name, None
+    m = re.match(r"^(.+?)\s*\(([^()\s]{2,12})\)$", name)
+    if m:
+        full, short = m.group(1).strip(), m.group(2)
+    base = re.sub(r"\b(dataset|benchmark)\b", "", short or full, flags=re.I).strip()
+    return (slug(base) or slug(short or full)), full, short
+
+def paper_title(pdf_path: Path) -> str:
+    """The title: the biggest text on page 1, in the top half, in reading order."""
+    with pdfplumber.open(pdf_path) as pdf:
+        page = pdf.pages[0]
+        words = [w for w in page.extract_words(extra_attrs=["size"]) if w["top"] < page.height / 2]
+    if not words:
+        return ""
+    top = max(w["size"] for w in words)
+    big = sorted((w for w in words if w["size"] >= top - 0.5), key=lambda w: (round(w["top"]), w["x0"]))
+    return " ".join(w["text"] for w in big).strip()
+
+
+def paper_version(pdf_path: Path, arxiv_id: str) -> str | None:
+    """The arXiv version, such as 'v4', from the rotated 'arXiv:<id>v<n>' stamp on page 1; None if absent."""
+    with pdfplumber.open(pdf_path) as pdf:
+        page = pdf.pages[0]
+        stamp = "".join(c["text"] for c in sorted((c for c in page.chars if not c.get("upright", True)),
+                                                  key=lambda c: -c["top"]))
+        text = stamp + " " + (page.extract_text() or "")
+    m = re.search(re.escape(arxiv_id) + r"(v\d+)", text)
+    return m.group(1) if m else None
+
+
+def add_ref(row: dict, ref: dict) -> bool:
+    """Append ref to row['evidence'] unless the same (page, quote) is already there. True if appended."""
+    if any(r["page"] == ref["page"] and r["quote"] == ref["quote"] for r in row["evidence"]):
+        return False
+    row["evidence"].append(ref)
+    return True
+
 
 def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
-    raise NotImplementedError(
-        "write_rows is yours: turn the facts into rows of the VLA tables (papers, models, datasets, trained_on, "
-        "results) with the UpsertObjects action. Call UpsertObjects().dry_run(ctx, params) first to see the rows "
-        "it would write and what it refuses, then UpsertObjects().submit(ctx, params, plan). Cite evidence as "
-        "MediaRefs to paper.sha256 with bboxes from kdb_tools.locate.find_quote, highlight each quote with "
-        "kdb_tools.annotate.highlight, and register the highlighted copy with RegisterMedia (annotates=paper.sha256). "
-        "Return the rows you wrote, each as <table>/<iri>")
+    rows: dict[str, dict[str, dict]] = {"paper": {}, "model": {}, "dataset": {}, "result": {}}
+    pending = []
+    marks = []  # (page, quote, comment, bbox) for the highlights
+    links = []
+    with pdfplumber.open(paper.pdf) as pdf:
+        for f in facts:
+            if f.kind not in rows or not 1 <= f.page <= len(pdf.pages):
+                continue  # benchmarks are Terms, not rows
+            if len(f.entity.split()) > 6 or f.entity.lower().startswith(("the ", "a ", "an ", "this ")):
+                continue  # a phrase, not a name
+            boxes = find_quote(pdf.pages[f.page - 1], f.quote)
+            if not boxes:
+                continue  # the quote is not where the model said
+            box = boxes[0]
+            if box[3] - box[1] > 150:
+                continue  # a box this tall is a false match, not one sentence
+            ref = {"sha256": paper.sha256, "page": f.page, "bbox": box, "quote": f.quote}
+            if f.kind == "result":
+                if f.value is not None and f.metric and f.benchmark:
+                    pending.append((f, ref, box))
+                continue
+            key, full, short = canonical(f.entity)
+            iri = f"{ctx.iri_base}{TABLE[f.kind]}/{key}"
+            row = rows[f.kind].setdefault(
+                iri, {"iri": iri, "title": full, "names": set(), "description": f.sentence, "evidence": [],
+                      **({"collection": []} if f.kind == "dataset" else {})})
+            row["names"] |= {n for n in (f.entity.strip(), full, short) if n}
+            if len(full) > len(row["title"]):
+                row["title"] = full  # prefer the spelled-out name as the title
+            add_ref(row, ref)
+            if f.kind == "model" and f.trained_on and f.role:
+                links.append((iri, f"{ctx.iri_base}datasets/{canonical(f.trained_on)[0]}", f.role, ref))
+            if f.kind == "dataset":
+                for c in f.collection:
+                    if COLLECTION[c] not in row["collection"]:
+                        row["collection"].append(COLLECTION[c])
+            marks.append((f.page, f.quote, f"{f.kind}: {f.entity}", box))
+
+    for by_iri in (rows["model"], rows["dataset"]):
+        for row in by_iri.values():
+            aliases = sorted(n for n in row.pop("names") if n != row["title"])
+            if aliases:
+                row["aliases"] = aliases
+
+    for iri in [i for i, r in rows["dataset"].items() if not r["collection"]]:
+        print(f"skipped dataset {iri}: no quote states how it was collected")
+        del rows["dataset"][iri]
+
+    trained: dict[str, dict] = {}
+    for m_iri, d_iri, role, ref in links:
+        if d_iri not in rows["dataset"]:
+            d_iri = next((i for i in rows["dataset"] if d_iri.startswith(i + "-") or i.startswith(d_iri + "-")), d_iri)
+        if m_iri not in rows["model"] or d_iri not in rows["dataset"]:
+            print(f"skipped link {m_iri.rsplit('/', 1)[-1]} -> {d_iri.rsplit('/', 1)[-1]}: no row for one side")
+            continue
+        t_iri = f"{ctx.iri_base}trained-on/{m_iri.rsplit('/', 1)[-1]}/{d_iri.rsplit('/', 1)[-1]}"
+        row = trained.setdefault(t_iri, {"iri": t_iri, "model": m_iri, "dataset": d_iri,
+                                         "role": ROLE[role], "evidence": []})
+        add_ref(row, ref)
+    rows["trained_on"] = trained
+
+    from collections import Counter
+    def common(attr):
+        c = Counter(getattr(x, attr) for x in facts if getattr(x, attr))
+        return c.most_common(1)[0][0] if c else None
+    emb_default, task_default = common("embodiment"), common("task")
+    
+    seen_results: dict[tuple, str] = {}  # result key -> the row that already states it
+    for f, ref, box in pending:
+        m_iri = f"{ctx.iri_base}models/{canonical(f.entity)[0]}"
+        if m_iri not in rows["model"]:
+            print(f"skipped result for {f.entity}: no model row")
+            continue
+        emb, task = f.embodiment or emb_default, f.task or task_default
+        if not emb or not task:
+            print(f"skipped result {f.value} for {f.entity}: no task or robot stated in the paper")
+            continue
+        sig = (m_iri, suite_ := (f.suite or f.benchmark), task, emb, f.perturbation, f.metric, f.value)
+        if sig in seen_results:
+            # Same result stated again: one row, with this quote as a further evidence entry.
+            if add_ref(rows["result"][seen_results[sig]], ref):
+                marks.append((f.page, f.quote, f"result: {f.entity}", box))
+            continue
+        suite = f.suite or f.benchmark
+        tag = hashlib.sha1(f.quote.encode()).hexdigest()[:6]
+        r_iri = (f"{ctx.iri_base}results/{paper.arxiv_id}/{m_iri.rsplit('/', 1)[-1]}/"
+                 f"{suite}-{task}-{emb}-{f.perturbation or 'none'}-{tag}")
+        if r_iri in rows["result"]:
+            continue
+        seen_results[sig] = r_iri
+        row = {"iri": r_iri, "title": f"{rows['model'][m_iri]['title']} on {suite} ({f.value})", "model": m_iri,
+               "benchmark": BENCHMARK[f.benchmark], "suite": BENCHMARK[suite], "task": TASK[task],
+               "embodiment": EMBODIMENT[emb], "value": f.value, "metric": f.metric,
+               "trials_reported": f.trials is not None, "evidence": [ref]}
+        if f.perturbation:
+            row["perturbation"] = PERTURBATION[f.perturbation]
+        if f.trials is not None:
+            row["trials"] = f.trials
+        rows["result"][r_iri] = row
+        marks.append((f.page, f.quote, f"result: {f.entity}", box))
+
+    kept = {(ref["page"], ref["quote"]) for by in rows.values() for r in by.values() for ref in r.get("evidence", [])}
+    seen_marks = set()
+    marks = [m for m in marks if (m[0], m[1]) in kept
+             and not ((m[0], m[1]) in seen_marks or seen_marks.add((m[0], m[1])))]  # one highlight per quote
+
+    p_iri = f"{ctx.iri_base}papers/{paper.arxiv_id}"
+    rows["paper"][p_iri] = {"iri": p_iri, "arxiv_id": paper.arxiv_id, "media": paper.sha256,
+                            "title": paper_title(paper.pdf) or f"arXiv:{paper.arxiv_id}"}
+    version = paper_version(paper.pdf, paper.arxiv_id)
+    if version:
+        rows["paper"][p_iri]["version"] = version
+    else:
+        print(f"no arXiv version stamp found in {paper.pdf.name}; version left unset")
+
+    # 1. Highlight the quotes in the annotated copy (existing highlights are kept).
+    annotated = ctx.root / "annotated" / f"{paper.arxiv_id}.pdf"
+    annotated.parent.mkdir(exist_ok=True)
+    found = highlight(paper.pdf, annotated, marks)
+    if not all(found):
+        print(f"warning: {found.count(False)} quote(s) not found when highlighting")
+
+    # 2. One table at a time, with a fresh dry run right before each submit.
+    written = []
+    for kind in ("paper", "model", "dataset", "trained_on", "result"):
+        by_iri = rows.get(kind, {})
+        if not by_iri:
+            continue
+        params = {"class_iri": CLASS[kind], "rows": list(by_iri.values())}
+        plan = UpsertObjects().dry_run(ctx, params)
+        UpsertObjects().submit(ctx, params, plan)
+        written += [f"{TABLE[kind]}/{iri}" for iri in by_iri]
+
+    # 3. Register the highlighted copy as an annotation of the original.
+    RegisterMedia().submit(ctx, {"path": str(annotated), "origin": "highlighted by kdb ingest",
+                                 "annotates": paper.sha256})
+    return written
