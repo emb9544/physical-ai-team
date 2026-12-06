@@ -246,8 +246,12 @@ def ingest(ctx: Context, pdf: Path, agent: Agent[Chunk, ChunkFacts], context: in
             print(f"not writing {cache}: {len(skipped)} chunk(s) skipped, pages {skipped}; rerun to retry them")
         else:
             cache.write_text(json.dumps([x.model_dump() for x in facts]))
-    rows = write_rows(ctx, paper, facts)
-    return Ingested(paper, facts, rows, check(ctx, rows))
+    from .training import as_facts  # the training pass's links and collection quotes, if it has run
+    extra = as_facts(Path("facts-cache") / f"{paper.arxiv_id}.training.json")
+    if extra:
+        print(f"{len(extra)} facts from the training pass")
+    rows = write_rows(ctx, paper, facts + extra)
+    return Ingested(paper, facts + extra, rows, check(ctx, rows))
 
 
 def check(ctx: Context, rows: list[str]) -> Checked:
