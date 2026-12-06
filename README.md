@@ -1,3 +1,162 @@
+# Physical AI kDB: a grounded knowledge base for Vision-Language-Action papers
+
+Team: team-ai-01 (Elina Mangal, TODO-FILL-IN partner name)
+
+- Program repository: https://github.com/emb9544/physical-ai-team
+- kDB repository (the `kdb/` git submodule): https://github.com/emb9544/physical-ai-team-kdb
+
+A Pydantic AI agent (`kdb`) reads 30 VLA papers and compiles them into a
+Knowledge DB with two parts:
+
+- **OKF pages**: markdown in `kdb/`, a git submodule with its own repository
+  (papers, ontology, annotated PDFs with highlighted evidence).
+- **Instances**: rows in a local DuckLake lake (`papers`, `models`, `datasets`,
+  `trained_on`, `results`, `analyses`, `computations`, `contested`).
+
+Every claim carries checkable evidence: a verbatim quote or value, the page,
+a bounding box, and a highlight in `kdb/annotated/<arXiv id>.pdf`. The bundle
+passes `okf-validate` and `okf-ground` with 0 errors and 0 warnings.
+
+## Demo video
+
+TODO-FILL-IN demo video link (Google Drive, anyone with the link can view)
+
+## Submission 1
+
+Corpus: the 30 papers in `kdb/papers/`. The held-out paper LIBERO-Plus
+(2510.13626) is **not** ingested, and no row cites it.
+
+- Lake snapshot: **190**
+- Export: `team-ai-01-190/` (made with `uv run kdb export`): the catalog, a
+  manifest with the sha256 of each of its 61 files, and the 60 media files. All
+  rows are inlined in the catalog, so the export has no Parquet files.
+- Google Drive folder with the export: TODO-FILL-IN Google Drive folder link
+- Final counts at snapshot 190: papers 30, models 69, datasets 24,
+  trained_on 46, results 14, analyses 0, computations 0, contested 0;
+  media 60.
+
+## Submission 2 (LIBERO-Plus)
+
+Not done yet. After the single LIBERO-Plus ingest this section will give the
+snapshot number, the `okf-diff --snapshots` result, the `contested` rows and
+the findings report.
+
+## Setup
+
+```bash
+uv sync
+export OPENROUTER_API_KEY=...        # never commit this
+```
+
+`kdb.toml` sets the model (an OpenRouter model) and the lake location; the key
+is read from the environment variable it names. The lake and `history.sqlite`
+live next to it. We tested `kdb ask` with `openai/gpt-4o-mini`; the results
+pass (`scripts/results_pass.py`) uses `openai/gpt-4.1-mini`.
+
+## Commands
+
+```bash
+uv run kdb ingest kdb/papers/<arXiv id>.pdf     # compile one paper into the kDB
+uv run kdb ask "How was the CALVIN dataset collected?"
+uv run kdb ask --show "..."                     # also show the evidence used
+uv run kdb ask --save "..."                     # save the answer as an analysis
+uv run kdb history                              # every question, model, tokens, snapshot, citations
+uv run kdb history --paper <arXiv id>           # only questions that cited this paper
+uv run kdb export <folder>                      # lake export for submission
+uv run okf-validate --lake-config kdb.toml kdb
+uv run okf-ground --lake-config kdb.toml kdb
+```
+
+`ask` answers only from the kDB and cites its evidence. A question the kDB
+cannot support is refused. Every claim of an answer is checked before it is
+returned: the cited row and evidence entries exist, at most two entries are
+cited, every number in the claim is in a cited quote (76,000 and 76k count as
+the same number), a claim that a model was trained on a named dataset cites the
+`trained_on` row, and each cited quote shares at least two content words or a
+number with the claim. A failing claim goes back to the model; on the last
+retry it is dropped and the answer says how many claims were dropped. If none
+is left, the question is refused.
+
+## How the kDB is built
+
+1. **Extraction.** Each PDF is split into 3-page chunks. A model extracts
+   typed facts (model, dataset, training link, result) with a verbatim quote
+   and page. Chunks are cached in `facts-cache/`, so ingest is repeatable
+   without model calls.
+2. **Grounding.** Every quote must be found on its page (`find_quote`),
+   outside the reference list. Facts quoted from reference lists are skipped.
+   Highlights are written to the annotated PDF.
+3. **Entities.** One entity per name. Spellings that match after lower-casing
+   and removing punctuation merge into one row (e.g. `GR00T N1` / `GR00TN1`),
+   and π is written "pi" in keys. A model's evidence accumulates across papers.
+4. **Training links (`trained_on`).** A rule-based finder (no model calls) reads
+   sentences that say a model was trained on a dataset and requires the
+   sentence to name the dataset. Links the finder cannot reach were reviewed by
+   hand and recorded in `scripts/training_manual.json`; each quote is
+   re-checked verbatim against its page at write time.
+5. **Dataset rows.** A dataset needs a `collection` method. Collection methods
+   come from the papers' own sentences; datasets not covered by extraction were
+   added from 16 reviewed quotes in `scripts/dataset_seed.json`.
+6. **Results.** A second, results-only pass (`scripts/results_pass.py`) targets
+   numbers reported on CALVIN, LIBERO and SIMPLER. Each row has benchmark,
+   suite, task, embodiment and trials as ontology Terms or values, plus a
+   verbatim quote that names the model and states the score (not an
+   improvement). A result whose robot does not run on the benchmark is skipped.
+
+## Known limitations
+
+- **Results coverage is narrow by design.** The course ontology has benchmark
+  Terms only for CALVIN, LIBERO (and its suites), LIBERO-Plus and SIMPLER, and a
+  result row requires a benchmark. Real-robot results (RT-1, RT-2, π0, ACT,
+  Diffusion Policy) cannot be rows.
+- **Table-only numbers are not included.** A table row cannot be grounded by a
+  single verbatim quote, so only numbers stated in sentences or captions are
+  recorded.
+- **27 `trained_on` links are missing** (from the last ingest pass):
+  - *No dataset row* (22): the papers do not state how these datasets were
+    collected, so no dataset row can be created with evidence.
+    GR00T N1 → AgiBot World, GR00T post-training data, Language-Table;
+    π0 → π0 data, π0 post-training data;
+    π0.5 → cross-embodiment laboratory data, mobile manipulator data,
+    multi-environment data, web data;
+    RDT-1B → Mobile ALOHA, RH20T, RoboSet;
+    RT-2 → Language-Table, WebLI;
+    SimpleVLA-RL → RoboTwin 1.0, RoboTwin 2.0;
+    SmolVLA → Meta-World, SO-100 datasets;
+    SpatialVLA → RH20T;
+    TinyVLA → LLaVA vision-language data, Meta-World;
+    UniVLA → GNM.
+  - *The quote does not name the dataset* (5): ACT → human data;
+    OpenVLA-OFT → Open X-Embodiment; RT-2-X → BridgeData V2;
+    RT-X → Open X-Embodiment; UniVLA → an unnamed dataset ("N/A").
+- **Approximate roles.** For models trained from scratch (ACT, Diffusion
+  Policy, RT-1, π0-FAST on DROID) the role is the closest allowed term
+  (`pretraining`); the ontology has no "training" role.
+- **Manual curation.** A few wrong extractions were removed by hand (listed in
+  `DROP_FACTS` in `kdbagent/ingest.py`), and title spellings for 11 papers are
+  set in `TITLE_OVERRIDE`.
+- **`ask` checks are deterministic, not semantic.** The relevance check
+  counts shared words; it cannot tell whether a quote means what the sentence
+  says. `trained_on` rows are exempt from it, because ingest already required
+  their quotes to name the dataset, and a few of those quotes are weak (they
+  name the dataset without saying the model was trained on it).
+- **`ask` cost varies.** With `openai/gpt-4o-mini`, the same question can take
+  3 or 49 model requests, because the model sometimes re-reads the same rows;
+  the run stops at 50 requests.
+
+## Layout
+
+```
+kdb/                  OKF bundle (git submodule): papers/, ontology/, annotated/
+kdbagent/             agent code: ingest.py, ask.py, cli.py, history.py, training.py
+scripts/              training_manual.json, dataset_seed.json, results_pass.py
+tests/                unit tests
+```
+
+---
+
+The sections below are the course starter's README, kept as it was.
+
 # Starter for your kDB agent
 
 Copy this directory into your own project repository to start your agent. It holds the plumbing
