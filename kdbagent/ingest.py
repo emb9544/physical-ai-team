@@ -269,8 +269,18 @@ def check(ctx: Context, rows: list[str]) -> Checked:
     Name each row <table>/<iri>: that is the path of every finding on it."""
     return KdbTools(ctx.root, ctx=ctx).check_pages(rows) if rows else Checked()
 
+def _pi(name: str) -> str:
+    return name.replace("π", "pi").replace("Π", "pi")  # π0 -> pi0, not "0"
+
+
 def slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return re.sub(r"[^a-z0-9]+", "-", _pi(name).lower()).strip("-")
+
+
+def compact(name: str) -> str:
+    """The name lowercased with every non-alphanumeric removed: two names equal here are one entity
+    (GR00T N1 = GR00TN1, Spatial vla = SpatialVLA, π0.5 = π 0.5)."""
+    return re.sub(r"[^a-z0-9]", "", _pi(name).lower())
 
 TABLE = {"paper": "papers", "model": "models", "dataset": "datasets", "trained_on": "trained_on", "result": "results"}
 
@@ -479,16 +489,55 @@ def new_marks(annotated: Path, marks: list[tuple], tol: float = 2.0) -> list[tup
     return keep
 
 
-def dataset_keys(tools: KdbTools) -> dict[str, str]:
-    """Every dataset row in the lake by the canonical key of its iri, title and each alias."""
+def lake_keys(tools: KdbTools, kind: str) -> dict[str, str]:
+    """Every row of this kind in the lake by the compact form of its key, title and each alias."""
     out: dict[str, str] = {}
-    for row in tools.query_objects(CLASS["dataset"], None, 1000):
+    for row in tools.query_objects(CLASS[kind], None, 1000):
         iri = row["iri"]
         for name in [iri.rsplit("/", 1)[-1], row.get("title") or ""] + _as_list(row.get("aliases")):
-            key = canonical(name)[0] if name else ""
+            key = compact(canonical(name)[0]) if name else ""
             if key:
                 out.setdefault(key, iri)
     return out
+
+
+def _fold_into(into: dict, row: dict) -> None:
+    """Fold one row's evidence, names and collection terms into another row of the same entity."""
+    for ref in row["evidence"]:
+        add_ref(into, ref)
+    names = set(into.get("aliases", [])) | set(row.get("aliases", [])) | {row["title"]}
+    aliases = sorted(n for n in names if n and n != into["title"])
+    if aliases:
+        into["aliases"] = aliases
+    if "collection" in row:
+        into["collection"] += [c for c in row["collection"] if c not in into["collection"]]
+
+
+def merge_same_names(by_iri: dict[str, dict], lake: dict[str, str], paper_title: str = "") -> dict[str, str]:
+    """One entity, one row: rows whose keys are equal after compact() become one row. Its iri is the lake's row
+    if the lake has one, else the spelling the paper's title uses, then the one with the most evidence, then the
+    one with the most capitals (SpatialVLA over Spatial vla), then the longest, then the first key alphabetically;
+    its title stays and the other spellings become aliases. Returns {old iri: new iri} for every
+    row that moved."""
+    groups: dict[str, list[str]] = {}
+    for iri in sorted(by_iri):
+        groups.setdefault(compact(iri.rsplit("/", 1)[-1]), []).append(iri)
+    moved: dict[str, str] = {}
+    for c, iris in groups.items():
+        target = lake.get(c) or sorted(iris, key=lambda i: (by_iri[i]["title"] not in paper_title,
+                                                  -len(by_iri[i]["evidence"]), -sum(ch.isupper() for ch in by_iri[i]["title"]),
+                                                  -len(by_iri[i]["title"]), i))[0]
+        for iri in iris:
+            if iri == target:
+                continue
+            row = by_iri.pop(iri)
+            row["iri"] = target
+            if target in by_iri:
+                _fold_into(by_iri[target], row)
+            else:
+                by_iri[target] = row
+            moved[iri] = target
+    return moved
 
 
 def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tuple[str, str]] = frozenset(),
@@ -552,21 +601,11 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
 
     # Rows another paper already wrote: merge, never replace (earlier evidence keeps its indexes).
     lake_rows = KdbTools(ctx.root, ctx=ctx)
-    # A dataset this paper names by another spelling of a row already in the lake joins that row.
-    lake_datasets = dataset_keys(lake_rows)
-    for iri in list(rows["dataset"]):
-        key = iri.rsplit("/", 1)[-1]
-        target = lake_datasets.get(key)
-        if target and target != iri:
-            row = rows["dataset"].pop(iri)
-            row["iri"] = target
-            if target in rows["dataset"]:
-                for ref in row["evidence"]:
-                    add_ref(rows["dataset"][target], ref)
-                rows["dataset"][target]["collection"] += [c for c in row["collection"]
-                                                          if c not in rows["dataset"][target]["collection"]]
-            else:
-                rows["dataset"][target] = row
+    # Two spellings of one name (equal after compact()) make one row, here and with a row already in the lake.
+    lake_datasets = lake_keys(lake_rows, "dataset")
+    title = paper_title(paper.pdf) or ""
+    moved = merge_same_names(rows["model"], lake_keys(lake_rows, "model"), title)
+    moved |= merge_same_names(rows["dataset"], lake_datasets, title)
     for iri, row in rows["model"].items():
         merge_existing(lake_rows.get_object(iri), row)
     for iri, row in rows["dataset"].items():
@@ -578,8 +617,10 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
 
     trained: dict[str, dict] = {}
     for m_iri, d_iri, role, ref, (model_name, dataset_name) in links:
+        m_iri, d_iri = moved.get(m_iri, m_iri), moved.get(d_iri, d_iri)
         if d_iri not in rows["dataset"]:
-            d_iri = lake_datasets.get(d_iri.rsplit("/", 1)[-1]) or next(
+            c = compact(d_iri.rsplit("/", 1)[-1])
+            d_iri = next((i for i in rows["dataset"] if compact(i.rsplit("/", 1)[-1]) == c), None) or lake_datasets.get(c) or next(
                 (i for i in rows["dataset"] if d_iri.startswith(i + "-") or i.startswith(d_iri + "-")), d_iri)
         known_dataset = d_iri in rows["dataset"] or d_iri in lake_datasets.values()
         if m_iri not in rows["model"] or not known_dataset:
@@ -609,6 +650,7 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
     seen_results: dict[tuple, str] = {}  # result key -> the row that already states it
     for f, ref, box in pending:
         m_iri = f"{ctx.iri_base}models/{canonical(f.entity)[0]}"
+        m_iri = moved.get(m_iri, m_iri)
         if m_iri not in rows["model"]:
             print(f"skipped result for {f.entity}: no model row")
             continue
