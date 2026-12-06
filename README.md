@@ -1,6 +1,6 @@
 # Physical AI kDB: a grounded knowledge base for Vision-Language-Action papers
 
-Team: team-ai-01 (Elina Mangal, TODO-FILL-IN partner name)
+Team: Elina Mangal, Edilia Bueno
 
 - Program repository: https://github.com/emb9544/physical-ai-team
 - kDB repository (the `kdb/` git submodule): https://github.com/emb9544/physical-ai-team-kdb
@@ -30,7 +30,7 @@ Corpus: the 30 papers in `kdb/papers/`. The held-out paper LIBERO-Plus
 - Export: `team-ai-01-190/` (made with `uv run kdb export`): the catalog, a
   manifest with the sha256 of each of its 61 files, and the 60 media files. All
   rows are inlined in the catalog, so the export has no Parquet files.
-- Google Drive folder with the export: TODO-FILL-IN Google Drive folder link
+- Google Drive folder with the export: https://drive.google.com/drive/folders/1T9XxP1wcR9eJO0pwrPZHRB0VDPGxbtC1?usp=drive_link
 - Final counts at snapshot 190: papers 30, models 69, datasets 24,
   trained_on 46, results 14, analyses 0, computations 0, contested 0;
   media 60.
