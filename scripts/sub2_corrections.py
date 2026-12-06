@@ -4,7 +4,8 @@
   python scripts/sub2_corrections.py --config kdb.toml --kdb kdb contested [--dry-run]
 
 corrections: DeleteObjects on two real-robot results filed as LIBERO/SIMPLER (Dita 63.8, SpatialVLA 72.7) and an
-UpsertObjects patch setting NORA 87.9's task to manipulation (it averages all four LIBERO suites). The facts-cache,
+UpsertObjects patch setting NORA 87.9's task to manipulation (it averages all four LIBERO suites), and
+DeleteObjects on three model rows that are categories ("VLA", "VLAs", "VLA models"); ingest now skips such names. The facts-cache,
 DROP_FACTS and RESULT_FIXES carry the same corrections, so a clean rebuild does not bring the two rows back.
 
 contested: the OpenVLA-OFT paper's claim that LIBERO tasks follow language (2502.19645 p23) disputed by LIBERO-Plus's
@@ -31,6 +32,9 @@ WRONG = ["results/2503.19757/dita/libero-manipulation-franka-panda-none-14c566",
          "results/2501.15830/spatialvla/simpler-manipulation-widowx-250-none-f3d079"]
 NORA = "results/2504.19854/nora/libero-long-horizon-manipulation-franka-panda-none-59c9f3"
 TASK = "https://kdb.aegean.ai/robotics/tasks/manipulation"
+MODEL = "https://kdb.aegean.ai/vla/classes/model"
+JUNK_REASON = "generic category extracted as a model, found while reading LIBERO-Plus"
+JUNK = ["models/vla", "models/vlas", "models/vla-models"]  # no link, result or contested row names them
 
 CLAIM = ("2502.19645", 23, "In addition, we find that FiLM has little effect on task performance in LIBERO")
 DISPUTED = [("2510.13626", 5, "Surprisingly, even without any valid language input, the performance of OpenVLA-OFT"),
@@ -55,7 +59,8 @@ def index_of(refs: list[dict], page: int, start: str) -> int:
 def corrections(ctx) -> list[tuple[str, dict]]:
     base = ctx.iri_base
     return [("DeleteObjects", {"class_iri": RESULT, "iris": [base + i for i in WRONG], "reason": REASON}),
-            ("UpsertObjects", {"class_iri": RESULT, "rows": [{"iri": base + NORA, "task": TASK}]})]
+            ("UpsertObjects", {"class_iri": RESULT, "rows": [{"iri": base + NORA, "task": TASK}]}),
+            ("DeleteObjects", {"class_iri": MODEL, "iris": [base + i for i in JUNK], "reason": JUNK_REASON})]
 
 
 def contested(ctx, kt: KdbTools) -> list[tuple[str, dict]]:
