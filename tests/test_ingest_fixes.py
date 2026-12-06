@@ -69,3 +69,21 @@ def test_no_skipped_chunk_writes_the_full_cache(monkeypatch, tmp_path):
     I.ingest(None, Path("1234.56789.pdf"), agent=None, context=32768)
     assert (tmp_path / "facts-cache" / "1234.56789.json").exists()
     assert len(written[0]) == 3
+
+
+def test_title_override_comes_first_even_without_a_pdf(tmp_path):
+    for stem, title in I.TITLE_OVERRIDE.items():
+        assert I.paper_title(tmp_path / f"{stem}.pdf") == title  # the file does not exist: never opened
+
+
+def test_no_two_papers_share_a_title():
+    titles = {pdf.stem: I.paper_title(pdf) for pdf in sorted(PAPERS.glob("*.pdf"))}
+    titles.update({stem: t for stem, t in I.TITLE_OVERRIDE.items() if stem not in titles})
+    if len(titles) < 2:
+        pytest.skip("no papers here")
+    assert all(titles.values()), [s for s, t in titles.items() if not t]
+    seen: dict[str, str] = {}
+    for stem, t in titles.items():
+        key = " ".join(t.lower().split())
+        assert key not in seen, f"{stem} and {seen[key]} share the title {t!r}"
+        seen[key] = stem

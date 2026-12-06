@@ -354,9 +354,27 @@ def in_references(refs, page: int, box) -> bool:
     return _after(page, box, (start_page, top, x0), width) and not (end and _after(page, box, end, width))
 
 
+TITLE_OVERRIDE = {
+    "2212.06817": "RT-1: Robotics Transformer for Real-World Control at Scale",
+    "2409.12514": "TinyVLA: Towards Fast, Data-Efficient Vision-Language-Action Models for Robotic Manipulation",
+    "2410.07864": "RDT-1B: a Diffusion Foundation Model for Bimanual Manipulation",
+    "2410.24164": "π0: A Vision-Language-Action Flow Model for General Robot Control",
+    "2411.19650": "CogACT: A Foundational Vision-Language-Action Model for Synergizing Cognition and Action in Robotic Manipulation",
+    "2412.10345": "TraceVLA: Visual Trace Prompting Enhances Spatial-Temporal Awareness for Generalist Robotic Policies",
+    "2503.19757": "Dita: Scaling Diffusion Transformer for Generalist Vision-Language-Action Policy",
+    "2503.22020": "CoT-VLA: Visual Chain-of-Thought Reasoning for Vision-Language-Action Models",
+    "2504.16054": "π0.5: a Vision-Language-Action Model with Open-World Generalization",
+    "2504.19854": "NORA: A Small Open-Sourced Generalist Vision Language Action Model for Embodied Tasks",
+    "2510.13626": "LIBERO-Plus: In-depth Robustness Analysis of Vision-Language-Action Models",
+}
+
+
 def paper_title(pdf_path: Path) -> str:
     """The title: the biggest text on page 1, in the top half, in reading order. A size whose text is shorter
     than 3 words or 15 characters (a logo letter, a drop cap) is skipped for the next size down."""
+    override = TITLE_OVERRIDE.get(Path(pdf_path).stem)
+    if override:
+        return override
     with pdfplumber.open(pdf_path) as pdf:
         page = pdf.pages[0]
         words = [w for w in page.extract_words(extra_attrs=["size"]) if w["top"] < page.height / 2]
