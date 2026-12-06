@@ -42,8 +42,23 @@ INSTRUCTIONS = (
     "ontology term IRIs, not rows: the last part of the IRI names the term (.../collection/teleoperation means "
     "teleoperation), get_object on one returns its label and definition, and a claim about it cites the evidence "
     "of the row that holds it, never the term."
+    " Read each row once: what a tool returned stays in this conversation. Read only rows that can answer the question."
 )
 MAX_CITED = 2  # evidence entries one claim may cite
+SEARCH_HITS, DESCRIPTION_CHARS = 20, 160  # search_rows returns names to read, not the rows themselves
+# A number standing alone, not a digit inside a name such as RDT-1B, pi0 or GR00T N1; k, M, B, million scale it.
+NUMBER = re.compile(r"(?<![\w.])(?<![A-Za-z]-)(\d[\d,]*(?:\.\d+)?)(\s?(?:thousand|million|billion)|[kKMB])?(?!\w)")
+SCALE = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billion": 1e9}
+
+
+def numbers(text: str) -> dict[float, str]:
+    """The numbers a text states, by value, each with its spelling: 76,000 and 76k are both 76000."""
+    found = {}
+    for digits, unit in NUMBER.findall(text):
+        digits = digits.rstrip(",")
+        found[round(float(digits.replace(",", "")) * SCALE.get(unit.strip().lower(), 1), 6)] = digits + unit
+    return found
+
 class Claim(BaseModel):
     text: str = Field(description="one sentence of the answer, in your own words")
     object: str = Field(description="the iri of the row the evidence is on")
@@ -135,10 +150,12 @@ def make_agent(model, settings: dict | None = None, retries: int = 2) -> Agent[K
                 if score:
                     hit = {k: row[k] for k in ("iri", "title", "aliases", "description", "model", "dataset",
                                                "role", "value", "metric") if row.get(k) is not None}
+                    if len(hit.get("description", "")) > DESCRIPTION_CHARS:
+                        hit["description"] = hit["description"][:DESCRIPTION_CHARS] + "..."
                     hit["evidence_entries"] = len(entries(row))
                     scored.append((score, hit))
         scored.sort(key=lambda s: -s[0])
-        return [h for _, h in scored[:40]]
+        return [h for _, h in scored[:SEARCH_HITS]]
 
 
     @agent.output_validator
@@ -156,10 +173,11 @@ def make_agent(model, settings: dict | None = None, retries: int = 2) -> Agent[K
                 raise ModelRetry(f"the claim '{c.text}' cites {len(cited)} evidence entries; cite at most "
                                  f"{MAX_CITED}, only those whose quote states the sentence, or split the claim")
             said = " ".join(str(ents[i].get("quote") or ents[i].get("value") or "") for i in cited)
-            missing = [n for n in re.findall(r"\d+(?:\.\d+)?", c.text) if n not in said]
+            missing = [n for v, n in numbers(c.text).items() if v not in numbers(said)]
             if missing:
                 raise ModelRetry(f"the claim '{c.text}' states {', '.join(missing)}, which no cited evidence entry of "
-                                 f"{c.object} states; cite the entry that does or drop the number")
+                                 f"{c.object} states; cite the entry that does or drop the number (a row's description is not "
+                                 f"evidence; a number from another row goes in its own claim citing that row)")
             c.evidence = cited
         return answer
 
