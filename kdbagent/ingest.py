@@ -247,6 +247,7 @@ def ingest(ctx: Context, pdf: Path, agent: Agent[Chunk, ChunkFacts], context: in
         else:
             cache.write_text(json.dumps([x.model_dump() for x in facts]))
     extra, reviewed = training_facts(paper)
+    extra += results_facts(paper)
     # reviewed only when there are reviewed links, so a write_rows with the starter's three arguments still works
     rows = write_rows(ctx, paper, facts + extra, reviewed=reviewed) if reviewed else write_rows(ctx, paper, facts + extra)
     return Ingested(paper, facts + extra, rows, check(ctx, rows))
@@ -261,6 +262,16 @@ def training_facts(paper: Paper) -> tuple[list[Fact], set[tuple[str, str]]]:
     if found or manual:
         print(f"{len(found)} facts from the training pass, {len(manual)} reviewed links")
     return found + manual, {(f.quote, f.trained_on) for f in manual}
+
+
+def results_facts(paper: Paper) -> list[Fact]:
+    """The results pass's facts (facts-cache/<id>.results.json, from scripts/results_pass.py), as result facts that
+    write_rows checks like any other: quote on its page, a model row, ontology Terms."""
+    path = Path("facts-cache") / f"{paper.arxiv_id}.results.json"
+    found = [Fact.model_validate(x) for x in json.loads(path.read_text())] if path.exists() else []
+    if found:
+        print(f"{len(found)} facts from the results pass")
+    return found
 
 
 def check(ctx: Context, rows: list[str]) -> Checked:
