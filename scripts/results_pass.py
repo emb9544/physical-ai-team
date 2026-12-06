@@ -132,6 +132,31 @@ def _value_forms(v: float) -> set[str]:
     return forms
 
 
+def is_change(value: float, quote: str) -> bool:
+    """The number is a difference, not a score: "by 11.1%", "an 18.5% increase", "5%-15% improvements"."""
+    for s in _value_forms(value):
+        v = re.escape(s)
+        if re.search(rf"\bby\s+{v}\b|(?<![\d.]){v}\s?%?\s+(increase|improvement|gain|boost|higher|more|lower|drop)"
+                     rf"|(?<![\d.]){v}\s?%?\s?[-–]\s?\d|\d\s?%?\s?[-–]\s?{v}(?![\d.])", quote, re.I):
+            return True
+    return False
+
+
+def attribution(entity: str, value: float, quote: str, own: set[str]) -> list[str]:
+    """The quote must name the model (or say our/we for one of the paper's own models) and give a score."""
+    out = []
+    key, cq = I.compact(I.canonical(entity)[0]), I.compact(quote)
+    if key not in cq and not (key in own and re.search(r"\b(our|ours|we)\b", quote, re.I)):
+        out.append(f"the quote does not name {entity}")
+    if is_change(value, quote):
+        out.append(f"{value} is a change (improvement or gap) in the quote, not a score")
+    return out
+
+
+def own_keys(pdf_path: Path) -> set[str]:
+    return {I.compact(I.canonical(n)[0]) for n in training.OWN.get(pdf_path.stem, [])}
+
+
 def problems(f: ResultFact, chunk: Chunk, pdf, models: set[str]) -> list[str]:
     out = []
     if f.page not in chunk.pages:
@@ -146,6 +171,7 @@ def problems(f: ResultFact, chunk: Chunk, pdf, models: set[str]) -> list[str]:
     if (f.benchmark == "libero") != f.suite.startswith("libero") or (
             f.benchmark != "libero" and f.suite != f.benchmark):
         out.append(f"suite {f.suite} does not belong to benchmark {f.benchmark}")
+    out += attribution(f.entity, f.value, f.quote, own_keys(chunk.document))
     if I.compact(I.canonical(f.entity)[0]) not in models:
         out.append(f"{f.entity!r} is not one of this paper's models: {sorted(set(models.values()))}")
     return out
@@ -253,6 +279,7 @@ def main() -> int:
     p.add_argument("--request-limit", type=int, default=6, help="model requests per chunk, retries included")
     p.add_argument("--price-in", type=float, default=0.40, help="USD per million input tokens")
     p.add_argument("--price-out", type=float, default=1.60, help="USD per million output tokens")
+    p.add_argument("--report", type=Path, help="write every chunk's numbers and every rejection here (JSON)")
     args = p.parse_args()
     pdfs = [x for x in args.pdfs if x.stem != "2510.13626"]
 
@@ -314,10 +341,19 @@ def main() -> int:
             print(f"{pdf.stem}: not writing {out}: {sum(g is None for g in gots)} chunk(s) failed; rerun to retry")
             continue
         own = {I.compact(I.canonical(n)[0]) for n in training.OWN.get(pdf.stem, [])}
-        rows = keep_best([r for g in gots for r in g], own)
+        found = [r for g in gots for r in g]
+        rows = [r for r in found if not attribution(r["entity"], r["value"], r["quote"], own)]
+        if len(rows) < len(found):
+            print(f"{pdf.stem}: {len(found) - len(rows)} cached result(s) fail the attribution check: "
+                  + "; ".join(f"{r['entity']} {r['value']}" for r in found if r not in rows))
+        rows = keep_best(rows, own)
         models = paper_models(pdf)
         out.write_text(json.dumps([as_fact(r, models) for r in rows], indent=1))
         print(f"{pdf.stem}: {len(rows)} results -> {out}")
+    if args.report:
+        args.report.write_text(json.dumps({"chunks": [dict(info, paper=pdf.stem) for pdf, _, _, info in done],
+                                           "rejected": {f"{k[0]} {list(k[1])}": v for k, v in REJECTED.items()},
+                                           "usd": spend.usd, "requests": spend.requests}, indent=1))
     print(f"TOTAL requests {spend.requests}, tokens in {spend.tokens_in}, out {spend.tokens_out}, "
           f"cost ${spend.usd:.4f} (at ${args.price_in}/${args.price_out} per M)")
     return 0

@@ -71,3 +71,17 @@ def test_ingest_reads_the_results_cache(monkeypatch, tmp_path):
     got = I.results_facts(I.Paper(Path("2502.19645.pdf"), "sha"))
     assert len(got) == 1 and got[0].kind == "result" and got[0].entity == "OpenVLA-OFT"
     assert I.results_facts(I.Paper(Path("1111.11111.pdf"), "sha")) == []
+
+
+@pytest.mark.parametrize("entity, value, quote, own, why", [
+    ("UniVLA", 56.5, "UniVLA achieves 56.5% success rate, surpassing CLOVER (45.4%) by 11.1%.", {"univla"}, None),
+    ("CogACT", 51.3, "Our model also attains the highest average success rate of 51.3%.", {"cogact"}, None),
+    ("SpatialVLA", 76.5, "OpenVLA achieves the best average (76.5%).", {"nora"}, "does not name"),
+    ("Octo", 51.3, "Our model attains 51.3%.", {"cogact"}, "does not name"),
+    ("UniVLA", 11.1, "UniVLA surpasses CLOVER by 11.1%.", {"univla"}, "is a change"),
+    ("UniVLA", 18.5, "UniVLA gets an 18.5% increase in success rate.", {"univla"}, "is a change"),
+    ("SimpleVLA-RL", 15.0, "SimpleVLA-RL achieves 5%-15% improvements.", {"simplevlarl"}, "is a change"),
+])
+def test_attribution(entity, value, quote, own, why):
+    got = R.attribution(entity, value, quote, own)
+    assert (not got) if why is None else any(why in p for p in got), got
