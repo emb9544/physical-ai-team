@@ -114,7 +114,8 @@ def test_search_returns_twenty_short_hits():
     ("Octo is pretrained on DROID scenes.", {"type": "https://kdb.aegean.ai/vla/classes/model"},
      "training claim not on a trained_on row"),
     ("Octo is trained on DROID.", {"type": "https://kdb.aegean.ai/vla/classes/trained-on"}, None),
+    ("Octo was trained on diverse scenes and tasks.", {"type": "https://kdb.aegean.ai/vla/classes/model"}, None),  # no dataset
 ])
 def test_relevance_and_training_claims(text, row, reason):
-    got = ask.problem(ROW | row, ask.Claim(text=text, object=DROID, evidence=[2]))
+    got = ask.problem(ROW | row, ask.Claim(text=text, object=DROID, evidence=[2]), {"droid", "open x-embodiment"})
     assert (got is None) if reason is None else got[0] == reason

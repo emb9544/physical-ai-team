@@ -72,9 +72,10 @@ class Answer(BaseModel):
     note: str = Field(default="", description="when not answerable, what is missing")
 
 
-def problem(row: dict | None, c: Claim) -> tuple[str, str] | None:
+def problem(row: dict | None, c: Claim, datasets: set[str] = frozenset()) -> tuple[str, str] | None:
     """Why a claim's citation fails: a short reason and the message for the model; None when it passes.
-    A claim that passes has its evidence indexes sorted and deduplicated."""
+    A claim that passes has its evidence indexes sorted and deduplicated. datasets: the lake's dataset names
+    and aliases, lowercased; a training claim on a model row fails only when it names one of them."""
     if row is None:
         return "row does not exist", f"claim cites the row {c.object}, which does not exist"
     ents = entries(row)  # parsed: the lake may return evidence as JSON text
@@ -92,7 +93,8 @@ def problem(row: dict | None, c: Claim) -> tuple[str, str] | None:
             f"the claim '{c.text}' states {', '.join(missing)}, which no cited evidence entry of {c.object} states; "
             f"cite the entry that does or drop the number (a row's description is not evidence; a number from "
             f"another row goes in its own claim citing that row)")
-    if TRAINING.search(c.text) and row.get("type", "").endswith("/model"):
+    named = any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", c.text.lower()) for n in datasets)
+    if named and TRAINING.search(c.text) and row.get("type", "").endswith("/model"):
         return "training claim not on a trained_on row", (
             f"the claim '{c.text}' says what a model was trained on: cite the trained_on row for that model and "
             f"dataset (search_rows with both names), not the model row {c.object}")
@@ -209,7 +211,9 @@ def make_agent(model, settings: dict | None = None, retries: int = 2) -> Agent[K
 
     @agent.output_validator
     def claims_cite_real_evidence(ctx: RunContext[KdbTools], answer: Answer) -> Answer:
-        found = [(c, problem(ctx.deps.get_object(c.object), c)) for c in answer.claims]
+        datasets = {n.lower() for r in ctx.deps.query_objects("https://kdb.aegean.ai/vla/classes/dataset", None, 500)
+                    for n in [r.get("title"), *(r.get("aliases") or [])] if n}
+        found = [(c, problem(ctx.deps.get_object(c.object), c, datasets)) for c in answer.claims]
         bad = [(c, why) for c, why in found if why]
         if not bad:
             return answer
