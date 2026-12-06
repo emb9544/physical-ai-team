@@ -71,6 +71,30 @@ class Answer(BaseModel):
     note: str = Field(default="", description="when not answerable, what is missing")
 
 
+def problem(row: dict | None, c: Claim) -> tuple[str, str] | None:
+    """Why a claim's citation fails: a short reason and the message for the model; None when it passes.
+    A claim that passes has its evidence indexes sorted and deduplicated."""
+    if row is None:
+        return "row does not exist", f"claim cites the row {c.object}, which does not exist"
+    ents = entries(row)  # parsed: the lake may return evidence as JSON text
+    unknown = [f"evidence[{i}]" for i in c.evidence if not 0 <= i < len(ents)]
+    if unknown:
+        return "no such evidence entry", f"{c.object} has no {', '.join(unknown)}; it has {len(ents)} evidence entries"
+    cited = sorted(set(c.evidence))
+    if len(cited) > MAX_CITED:
+        return "too many entries cited", (f"the claim '{c.text}' cites {len(cited)} evidence entries; cite at most "
+                                          f"{MAX_CITED}, only those whose quote states the sentence, or split the claim")
+    said = " ".join(str(ents[i].get("quote") or ents[i].get("value") or "") for i in cited)
+    missing = [n for v, n in numbers(c.text).items() if v not in numbers(said)]
+    if missing:
+        return "number not in the cited quote", (
+            f"the claim '{c.text}' states {', '.join(missing)}, which no cited evidence entry of {c.object} states; "
+            f"cite the entry that does or drop the number (a row's description is not evidence; a number from "
+            f"another row goes in its own claim citing that row)")
+    c.evidence = cited
+    return None
+
+
 def _retry(fn):
     @functools.wraps(fn)
     def wrapped(*args, **kwargs):
@@ -160,26 +184,19 @@ def make_agent(model, settings: dict | None = None, retries: int = 2) -> Agent[K
 
     @agent.output_validator
     def claims_cite_real_evidence(ctx: RunContext[KdbTools], answer: Answer) -> Answer:
-        for c in answer.claims:
-            row = ctx.deps.get_object(c.object)
-            if row is None:
-                raise ModelRetry(f"claim cites the row {c.object}, which does not exist")
-            ents = entries(row)  # parsed: the lake may return evidence as JSON text
-            unknown = [f"evidence[{i}]" for i in c.evidence if not 0 <= i < len(ents)]
-            if unknown:
-                raise ModelRetry(f"{c.object} has no {', '.join(unknown)}; it has {len(ents)} evidence entries")
-            cited = sorted(set(c.evidence))
-            if len(cited) > MAX_CITED:
-                raise ModelRetry(f"the claim '{c.text}' cites {len(cited)} evidence entries; cite at most "
-                                 f"{MAX_CITED}, only those whose quote states the sentence, or split the claim")
-            said = " ".join(str(ents[i].get("quote") or ents[i].get("value") or "") for i in cited)
-            missing = [n for v, n in numbers(c.text).items() if v not in numbers(said)]
-            if missing:
-                raise ModelRetry(f"the claim '{c.text}' states {', '.join(missing)}, which no cited evidence entry of "
-                                 f"{c.object} states; cite the entry that does or drop the number (a row's description is not "
-                                 f"evidence; a number from another row goes in its own claim citing that row)")
-            c.evidence = cited
-        return answer
+        found = [(c, problem(ctx.deps.get_object(c.object), c)) for c in answer.claims]
+        bad = [(c, why) for c, why in found if why]
+        if not bad:
+            return answer
+        if ctx.retry < ctx.max_retries:  # not the last try: send the first problem back
+            raise ModelRetry(bad[0][1][1])
+        # The last try: keep only the claims that pass; with none left, the lake has no checked answer.
+        reasons = ", ".join(sorted({why[0] for _, why in bad}))
+        kept = [c for c, why in found if not why]
+        note = f"Dropped {len(bad)} claim(s) whose evidence did not pass the check ({reasons})."
+        if not kept:
+            return Answer(answerable=False, claims=[], note=f"{note} No claim was left.")
+        return Answer(answerable=answer.answerable, claims=kept, note=" ".join(filter(None, [answer.note, note])))
 
     return agent
 

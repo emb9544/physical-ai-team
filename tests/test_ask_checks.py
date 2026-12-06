@@ -1,4 +1,4 @@
-"""The ask agent's number check, its retry message and its search cap, with a scripted model: no model calls."""
+"""The ask agent's number check, its retries, the last try's dropping of failed claims and its search cap, with a scripted model: no model calls."""
 
 import pytest
 from pydantic_ai.exceptions import UnexpectedModelBehavior
@@ -57,12 +57,46 @@ def test_numbers_written_differently_pass(text, ev):
     assert ask.make_agent(model).run_sync("q", deps=Tools()).output.claims[0].text == text
 
 
-def test_a_number_no_quote_states_is_still_sent_back():
-    model, seen = script(*[[claim("DROID has 564 scenes.")]] * 3)
-    with pytest.raises(UnexpectedModelBehavior, match="output retries"):
-        ask.make_agent(model).run_sync("q", deps=Tools())
+def claims(*pairs):
+    return ("final_result", {"answerable": True, "claims": [{"text": t, "object": DROID, "evidence": list(e)}
+                                                             for t, e in pairs]})
+
+
+GOOD, BAD = ("DROID has 76k successful episodes.", (0,)), ("DROID has 564 scenes.", (0,))
+
+
+def test_a_bad_claim_is_sent_back_before_the_last_try():
+    model, seen = script([claims(GOOD, BAD)], [claims(GOOD, ("DROID has diverse scenes.", (0,)))])
+    out = ask.make_agent(model).run_sync("q", deps=Tools()).output
+    assert len(out.claims) == 2 and out.note == ""
     retry = next(p for m in seen[1] for p in m.parts if p.part_kind == "retry-prompt")
     assert "564" in retry.content and "its own claim citing that row" in retry.content
+
+
+def test_the_last_try_drops_the_claims_that_fail_and_keeps_the_rest():
+    model, _ = script(*[[claims(GOOD, BAD, ("DROID is cited.", (7,)))]] * 3)
+    out = ask.make_agent(model).run_sync("q", deps=Tools()).output
+    assert out.answerable and [c.text for c in out.claims] == [GOOD[0]]
+    assert out.note == ("Dropped 2 claim(s) whose evidence did not pass the check "
+                        "(no such evidence entry, number not in the cited quote).")
+
+
+def test_with_no_claim_left_the_answer_is_refused():
+    model, _ = script(*[[claims(BAD)]] * 3)
+    out = ask.make_agent(model).run_sync("q", deps=Tools()).output
+    assert not out.answerable and out.claims == [] and "No claim was left" in out.note
+
+
+@pytest.mark.parametrize("c, reason", [
+    (ask.Claim(text="x", object=DROID, evidence=[5]), "no such evidence entry"),
+    (ask.Claim(text="DROID has 76k and 1M+.", object=DROID, evidence=[0, 1, 1]), None),
+    (ask.Claim(text="x", object=DROID, evidence=[0, 1, 2]), "no such evidence entry"),
+    (ask.Claim(text="x", object="https://nowhere", evidence=[0]), "row does not exist"),
+])
+def test_problem(c, reason):
+    row = Tools().get_object(c.object)
+    got = ask.problem(row, c)
+    assert (got is None and c.evidence == [0, 1]) if reason is None else got[0] == reason
 
 
 def test_search_returns_twenty_short_hits():

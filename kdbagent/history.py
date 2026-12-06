@@ -57,6 +57,8 @@ def print_answer(cites: list[dict], out) -> None:
         for r in c["refs"]:
             text = r["text"] if len(r["text"]) < 170 else r["text"][:167] + "..."
             print(f"     [{r['paper']} p.{r['page']}] {text}")
+    if out.note:
+        print(f"Note: {out.note}")
 
 
 def show(root: Path, cites: list[dict]) -> None:
