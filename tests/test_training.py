@@ -85,7 +85,7 @@ def test_openvla_keeps_only_its_own_training():
 
 def test_rt2_evaluation_and_negation_sentences_are_rejected():
     r = T.find(_pdf("2307.15818"), [])
-    assert r["links"] == []
+    assert [(l["dataset"], l["role"], l["page"]) for l in r["links"]] == [("Language-Table", "training", 20)]
     whys = " ".join(x["why"] for x in r["rejected"])
     assert "evaluation" in whys and "negation" in whys
 
@@ -118,3 +118,26 @@ def test_a_benchmark_setting_named_aggregation_is_not_pooling():
 def test_dataset_papers_have_no_own_model():
     for arxiv_id in ["2112.03227", "2306.03310", "2308.12952", "2403.12945", "2405.05941", "2505.19789"]:
         assert T.own_models(Path(f"{arxiv_id}.pdf")) == []
+
+
+def test_plain_train_wording_gives_the_training_role_questions_and_analyses_do_not():
+    r = T.find(_pdf("2504.19854"), [])
+    assert ("NORA", "Open X-Embodiment", "training", 5) in {
+        (l["model"], l["dataset"], l["role"], l["page"]) for l in r["links"]}
+    assert T.PLAIN_TRAIN.search("we train NORA on the Open X-Embodiment dataset")
+    assert not T.PLAIN_TRAIN.search("the training data of NORA")
+
+
+def test_question_and_analysis_sentences_are_rejected():
+    trace = T.find(_pdf("2412.10345"), [])
+    assert not any(l["quote"].endswith("?") for l in trace["links"])
+    uni = T.find(_pdf("2505.06111"), [])
+    assert not any(l["page"] == 10 for l in uni["links"])
+    assert T.ANALYSIS.search("to demonstrate our successful decoupling")
+
+
+def test_training_role_is_not_written_until_it_is_an_ontology_term(tmp_path):
+    f = tmp_path / "x.training.json"
+    f.write_text(json.dumps({"links": [{"quote": "q", "page": 5, "model": "NORA", "dataset": "Open X-Embodiment",
+                                        "role": "training"}], "collections": []}))
+    assert T.as_facts(f) == []

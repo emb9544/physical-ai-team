@@ -71,7 +71,14 @@ KNOWN_MODELS = ["RT-1", "RT-2", "RT-1-X", "RT-2-X", "ACT", "Diffusion Policy", "
                 "FAST", "CoT-VLA", "Dita", "GR00T N1", "GR00T", "NORA", "RL4VLA", "SimpleVLA-RL", "SmolVLA",
                 "SpatialVLA", "UniVLA", "MCIL", "PaLI-X", "PaLM-E", "PaliGemma", "LLaVA"]
 
-TRAIN = re.compile(r"\b(pre-?train\w*|co-?fine-?tun\w*|co-?train\w*|fine-?tun\w*|finetun\w*|LoRA)\b", re.I)
+TRAIN = re.compile(r"\b(pre-?train\w*|co-?fine-?tun\w*|co-?train\w*|fine-?tun\w*|finetun\w*|LoRA|"
+                   r"train(?:s|ed|ing)?)\b", re.I)
+# Plain 'train/trained ... on/with', which names no role keyword: the role is 'training'. It is not an ontology
+# term yet, so as_facts does not write these links; they stay in the finder's output for review.
+PLAIN_TRAIN = re.compile(r"\btrain(?:s|ed|ing)?\b(?:\s+\S+){0,6}?\s+(?:on|with)\b", re.I)
+# A sentence about an analysis or a study, not about how the model was built.
+ANALYSIS = re.compile(r"\bto (demonstrate|show|study|investigate|analy[sz]e|verify|validate|examine)\b|"
+                      r"\bwe (investigate|study|analy[sz]e|examine)\b", re.I)
 OWN_CUE = re.compile(r"\b(we|our|ours)\b", re.I)
 REFERENCE = re.compile(r"arXiv preprint|\bIn Proceedings\b|\bConference on\b|\bJournal of\b|https?://|"
                        r"^\s*\[\d+\]|\bpp\. ?\d", re.I)
@@ -245,6 +252,10 @@ def find(pdf: Path, facts: list[Fact]) -> dict:
                     why = f"negation or ablation ('{m.group(0)}')"
                 elif m := EVALUATION.search(s):
                     why = f"about evaluation or comparison ('{m.group(0)}')"
+                elif s.rstrip().endswith("?"):
+                    why = "a question"
+                elif m := ANALYSIS.search(s):
+                    why = f"about an analysis or study ('{m.group(0)}')"
                 elif any(re.search(re.escape(o) + r"-[A-Za-z0-9]", s, re.I) for o in models):
                     why = "names a variant of the own model"
                 else:
@@ -275,8 +286,10 @@ def find(pdf: Path, facts: list[Fact]) -> dict:
                 for title, at in datasets_in(s):
                     near = [w for w in ROLE_WORD.finditer(s) if abs(w.start() - at) <= NEAR]
                     opener = WE_TRAIN.match(s)
+                    plain = [w for w in PLAIN_TRAIN.finditer(s) if abs(w.start() - at) <= NEAR]
                     role = (role_of(s, title, at) if near else
-                            role_of(opener.group(1) + " " + s, title, 0) if opener else None)
+                            role_of(opener.group(1) + " " + s, title, 0) if opener else
+                            "training" if plain else None)
                     if role is None:
                         result["rejected"].append({"page": n, "quote": s,
                                                    "why": f"no role keyword within {NEAR} characters of {title}"})
