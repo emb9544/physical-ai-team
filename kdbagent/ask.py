@@ -42,6 +42,7 @@ INSTRUCTIONS = (
     "ontology term IRIs, not rows: the last part of the IRI names the term (.../collection/teleoperation means "
     "teleoperation), get_object on one returns its label and definition, and a claim about it cites the evidence "
     "of the row that holds it, never the term."
+    " A claim that a model was trained on a dataset cites the trained_on row for that pair, not the model row."
     " Read each row once: what a tool returned stays in this conversation. Read only rows that can answer the question."
 )
 MAX_CITED = 2  # evidence entries one claim may cite
@@ -91,8 +92,32 @@ def problem(row: dict | None, c: Claim) -> tuple[str, str] | None:
             f"the claim '{c.text}' states {', '.join(missing)}, which no cited evidence entry of {c.object} states; "
             f"cite the entry that does or drop the number (a row's description is not evidence; a number from "
             f"another row goes in its own claim citing that row)")
+    if TRAINING.search(c.text) and row.get("type", "").endswith("/model"):
+        return "training claim not on a trained_on row", (
+            f"the claim '{c.text}' says what a model was trained on: cite the trained_on row for that model and "
+            f"dataset (search_rows with both names), not the model row {c.object}")
+    if not row.get("type", "").endswith("/trained-on"):  # a link's quotes were checked at ingest to name its dataset
+        names = _keys(" ".join(str(row.get(k) or "") for k in ("title", "aliases", "model", "dataset")))
+        for i in cited:
+            quote = str(ents[i].get("quote") or ents[i].get("value") or "")
+            if len((_keys(c.text) & _keys(quote)) - names) < 2 and not set(numbers(c.text)) & set(numbers(quote)):
+                return "quote does not state the claim", (
+                    f"evidence[{i}] of {c.object} shares too few words with the claim '{c.text}': cite only "
+                    f"entries whose quote states it, or drop the claim")
     c.evidence = cited
     return None
+
+
+TRAINING = re.compile(r"\b(pre-?|co-?)?train(ed|s|ing)?\b|\bfine-?tun", re.I)
+
+
+def _keys(text: str) -> set[str]:
+    """Content words of a text, cut to 6 letters so teleoperated and teleoperation meet; short and stop words go."""
+    return {w[:6] for w in re.findall(r"[a-z][a-z0-9]+", text.lower()) if len(w) > 3 and w not in STOP | WORDS}
+
+
+WORDS = {"from", "into", "over", "more", "than", "also", "such", "using", "used", "uses", "their", "they", "these",
+         "those", "which", "while", "were", "been", "being", "have", "has", "data", "dataset", "model", "https"}
 
 
 def _retry(fn):

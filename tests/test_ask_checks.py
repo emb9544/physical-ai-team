@@ -11,7 +11,8 @@ DROID = "https://data.aegean.ai/vla/team-ai-01/datasets/droid"
 ROW = {"iri": DROID, "title": "DROID", "description": "x" * 500,
        "evidence": [{"page": 4, "quote": "DROID consists of 76k successful episodes; roughly 16k trajectories were "
                                          "labeled as not successful"},
-                    {"page": 9, "quote": "RDT-1B is pre-trained on 1M+ trajectories from 46 datasets"}]}
+                    {"page": 9, "quote": "RDT-1B is pre-trained on 1M+ trajectories from 46 datasets"},
+                    {"page": 5, "quote": "DROID has a large diversity of scenes, tasks and objects"}]}
 
 
 class Tools:
@@ -66,7 +67,7 @@ GOOD, BAD = ("DROID has 76k successful episodes.", (0,)), ("DROID has 564 scenes
 
 
 def test_a_bad_claim_is_sent_back_before_the_last_try():
-    model, seen = script([claims(GOOD, BAD)], [claims(GOOD, ("DROID has diverse scenes.", (0,)))])
+    model, seen = script([claims(GOOD, BAD)], [claims(GOOD, ("DROID covers diverse scenes and tasks.", (2,)))])
     out = ask.make_agent(model).run_sync("q", deps=Tools()).output
     assert len(out.claims) == 2 and out.note == ""
     retry = next(p for m in seen[1] for p in m.parts if p.part_kind == "retry-prompt")
@@ -74,10 +75,10 @@ def test_a_bad_claim_is_sent_back_before_the_last_try():
 
 
 def test_the_last_try_drops_the_claims_that_fail_and_keeps_the_rest():
-    model, _ = script(*[[claims(GOOD, BAD, ("DROID is cited.", (7,)))]] * 3)
+    model, _ = script(*[[claims(GOOD, BAD, ("DROID is cited.", (7,)), ("DROID covers 52 buildings.", (2,)))]] * 3)
     out = ask.make_agent(model).run_sync("q", deps=Tools()).output
     assert out.answerable and [c.text for c in out.claims] == [GOOD[0]]
-    assert out.note == ("Dropped 2 claim(s) whose evidence did not pass the check "
+    assert out.note == ("Dropped 3 claim(s) whose evidence did not pass the check "
                         "(no such evidence entry, number not in the cited quote).")
 
 
@@ -90,7 +91,7 @@ def test_with_no_claim_left_the_answer_is_refused():
 @pytest.mark.parametrize("c, reason", [
     (ask.Claim(text="x", object=DROID, evidence=[5]), "no such evidence entry"),
     (ask.Claim(text="DROID has 76k and 1M+.", object=DROID, evidence=[0, 1, 1]), None),
-    (ask.Claim(text="x", object=DROID, evidence=[0, 1, 2]), "no such evidence entry"),
+    (ask.Claim(text="x", object=DROID, evidence=[0, 1, 5]), "no such evidence entry"),
     (ask.Claim(text="x", object="https://nowhere", evidence=[0]), "row does not exist"),
 ])
 def test_problem(c, reason):
@@ -104,3 +105,16 @@ def test_search_returns_twenty_short_hits():
     ask.make_agent(model).run_sync("q", deps=Tools())
     hits = seen[1][-1].parts[0].content
     assert len(hits) == ask.SEARCH_HITS and all(len(h["description"]) <= ask.DESCRIPTION_CHARS + 3 for h in hits)
+
+
+@pytest.mark.parametrize("text, row, reason", [
+    ("DROID covers diverse scenes and many tasks.", {}, None),
+    ("DROID was collected by teleoperation in many scenes.", {}, "quote does not state the claim"),
+    ("DROID was recorded in varied scenes.", {}, "quote does not state the claim"),  # one shared word
+    ("Octo is pretrained on DROID scenes.", {"type": "https://kdb.aegean.ai/vla/classes/model"},
+     "training claim not on a trained_on row"),
+    ("Octo is trained on DROID.", {"type": "https://kdb.aegean.ai/vla/classes/trained-on"}, None),
+])
+def test_relevance_and_training_claims(text, row, reason):
+    got = ask.problem(ROW | row, ask.Claim(text=text, object=DROID, evidence=[2]))
+    assert (got is None) if reason is None else got[0] == reason
