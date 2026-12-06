@@ -1,0 +1,75 @@
+"""Result row ids, the benchmark/robot fit, the one-off fact drop, and the reviewed dataset seed."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from kdbagent import ingest as I
+from kdbagent import training as T
+
+PAPERS = Path(__file__).resolve().parents[1] / "kdb" / "papers"
+
+
+def test_two_numbers_in_one_quote_get_two_ids():
+    q = "Our model achieves 74.8% in Visual Matching and 61.3% in Variant Aggregation."
+    assert I.result_tag(q, 74.8) != I.result_tag(q, 61.3)
+    assert I.result_tag(q, 74.8) == I.result_tag(q, 74.8)
+
+
+@pytest.mark.parametrize("benchmark, robot, fits", [
+    ("libero", "franka-panda", True), ("libero-long", "franka-panda", True), ("libero", "google-robot", False),
+    ("libero", "widowx-250", False), ("calvin", "franka-panda", True), ("calvin", "aloha", False),
+    ("simpler", "google-robot", True), ("simpler", "widowx-250", True), ("simpler", "franka-panda", False),
+    (None, "aloha", True),
+])
+def test_robot_fits_benchmark(benchmark, robot, fits):
+    assert I.robot_fits(benchmark, robot) is fits
+
+
+def test_the_cot_vla_line_is_dropped_as_openvla_evidence():
+    assert ("2503.22020", 6, "We evaluate our approach against four state-of-the-art baselines.") in I.DROP_FACTS
+
+
+def test_every_seed_row_is_verbatim_and_has_terms():
+    rows = json.loads(T.SEED.read_text())
+    assert len(rows) == 16
+    names = {r["dataset"] for r in rows}
+    assert {"LIBERO", "DROID", "RT-1 robot dataset"} <= names and not names & {"Ego4D", "WebLI"}
+    for paper in sorted({r["paper"] for r in rows}):
+        pdf = PAPERS / f"{paper}.pdf"
+        if not pdf.exists():
+            pytest.skip(f"{pdf} is not here")
+        got = T.seed_datasets(pdf)
+        assert got and all(f.kind == "dataset" and f.collection for f in got)
+
+
+def test_seed_names_meet_the_link_keys():
+    keys = {I.compact(I.canonical(r["dataset"])[0]) for r in json.loads(T.SEED.read_text())}
+    for link in ("libero", "rt-1-robot", "droid", "gr00t-n1-humanoid-pre-training", "smolvla-community-datasets"):
+        assert I.compact(link) in keys
+
+
+def test_a_seed_quote_not_on_its_page_fails_loudly(tmp_path):
+    pdf = PAPERS / "2306.03310.pdf"
+    if not pdf.exists():
+        pytest.skip("LIBERO PDF is not here")
+    bad = tmp_path / "seed.json"
+    bad.write_text(json.dumps([{"paper": "2306.03310", "dataset": "LIBERO", "page": 2,
+                                "collection": ["teleoperation"], "quote": "LIBERO was collected by robots alone."}]))
+    with pytest.raises(T.ManualQuoteError, match="not verbatim"):
+        T.seed_datasets(pdf, bad)
+
+
+def test_a_seed_never_touches_a_dataset_that_has_a_row(monkeypatch):
+    seeds = [I.Fact(quote="q", page=1, entity="LIBERO", kind="dataset", sentence="s", collection=["teleoperation"]),
+             I.Fact(quote="q", page=1, entity="DROID", kind="dataset", sentence="s", collection=["teleoperation"])]
+    monkeypatch.setattr(T, "seed_datasets", lambda pdf: seeds)
+    monkeypatch.setattr(I, "KdbTools", lambda root, ctx=None: None)
+    monkeypatch.setattr(I, "lake_keys", lambda tools, kind: {"libero": "https://x/datasets/libero"})
+
+    class Ctx:
+        root = Path(".")
+
+    got = I.seed_facts(Ctx(), I.Paper(Path("2403.12945.pdf"), "sha"), [])
+    assert [f.entity for f in got] == ["DROID"]

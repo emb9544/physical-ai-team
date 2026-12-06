@@ -23,7 +23,7 @@ import pdfplumber
 import pytest
 
 from kdb_tools.locate import find_quote
-from kdbagent.ingest import _is_appendix_heading, in_references, references_start
+from kdbagent.ingest import _is_appendix_heading, in_references, references_start, top_down
 
 PAPERS = Path(__file__).resolve().parents[1] / "kdb" / "papers"
 
@@ -36,7 +36,7 @@ def _refs(arxiv_id):
 
 
 def _inside(pdf, refs, page, quote):
-    return in_references(refs, page, find_quote(pdf.pages[page - 1], quote)[0])
+    return in_references(refs, page, top_down(find_quote(pdf.pages[page - 1], quote)[0], pdf.pages[page - 1].height))
 
 
 def test_reference_entries_are_inside_and_appendix_and_body_are_outside():
@@ -119,3 +119,15 @@ def test_robovlms_reference_list_ends_at_appendix_a():
     with pdfplumber.open(pdf_path) as pdf:
         refs = references_start(pdf)
     assert refs[0] == 23 and refs[4][0] == 26
+
+
+def test_text_above_the_references_heading_on_its_page_is_kept():
+    """find_quote measures from the bottom; the heading from the top. RDT's ethics statement (p11) sits above it."""
+    pdf_path = PAPERS / "2410.07864.pdf"
+    if not pdf_path.exists():
+        pytest.skip("RDT PDF is not here")
+    with pdfplumber.open(pdf_path) as pdf:
+        refs = references_start(pdf)
+        page = pdf.pages[10]
+        box = find_quote(page, "Our finetuning dataset is collected by the authors of this paper along with some volunteers.")[0]
+        assert refs[0] == 11 and not in_references(refs, 11, top_down(box, page.height))

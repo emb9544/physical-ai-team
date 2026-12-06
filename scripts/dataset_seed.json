@@ -1,0 +1,147 @@
+[
+ {
+  "paper": "2112.03227",
+  "dataset": "CALVIN",
+  "page": 2,
+  "collection": [
+   "teleoperation"
+  ],
+  "quote": "CALVIN includes ∼24 hours teleoperated unstructured play data together with 20K language directives."
+ },
+ {
+  "paper": "2212.06817",
+  "dataset": "RT-1 robot dataset",
+  "page": 21,
+  "collection": [
+   "teleoperation"
+  ],
+  "quote": "Trained on 130k tele-operation demonstrations over 13 robots and 744 tasks."
+ },
+ {
+  "paper": "2303.04137",
+  "dataset": "Robomimic",
+  "page": 6,
+  "collection": [
+   "teleoperation"
+  ],
+  "quote": "The benchmark consists of 5 tasks with a proficient human (PH) teleoperated demonstration dataset for each"
+ },
+ {
+  "paper": "2303.04137",
+  "dataset": "BlockPush",
+  "page": 7,
+  "collection": [
+   "scripted-policy"
+  ],
+  "quote": "BlockPush uses 1000 episodes of scripted demonstrations."
+ },
+ {
+  "paper": "2303.04137",
+  "dataset": "Franka Kitchen",
+  "page": 7,
+  "collection": [
+   "human-collected"
+  ],
+  "quote": "the Franka Kitchen environment contains 7 objects for interaction and comes with a human demonstration dataset of 566 demonstrations"
+ },
+ {
+  "paper": "2304.13705",
+  "dataset": "ACT ALOHA demonstrations",
+  "page": 1,
+  "collection": [
+   "teleoperation"
+  ],
+  "quote": "We present a low-cost system that performs end-to-end imitation learning directly from real demonstrations, collected with a custom teleoperation interface."
+ },
+ {
+  "paper": "2304.13705",
+  "dataset": "ACT simulated demonstrations",
+  "page": 8,
+  "collection": [
+   "scripted-policy",
+   "human-collected"
+  ],
+  "quote": "For the two simulated tasks, we collect two types of demonstrations: one type with a scripted policy and one with human demonstrations."
+ },
+ {
+  "paper": "2306.03310",
+  "dataset": "LIBERO",
+  "page": 2,
+  "collection": [
+   "teleoperation"
+  ],
+  "quote": "To support efficient learning, we provide high-quality, human-teleoperated demonstration data for all 130 tasks."
+ },
+ {
+  "paper": "2308.12952",
+  "dataset": "BridgeData V2",
+  "page": 4,
+  "collection": [
+   "teleoperation"
+  ],
+  "quote": "We collect demonstrations by teleoperating the robot with a VR controller."
+ },
+ {
+  "paper": "2310.08864",
+  "dataset": "Open X-Embodiment",
+  "page": 6,
+  "collection": [
+   "cross-embodiment-pooling"
+  ],
+  "quote": "We presented a consolidated dataset that combines data from 22 robotic embodiments collected through a collaboration between 21 institutions"
+ },
+ {
+  "paper": "2403.12945",
+  "dataset": "DROID",
+  "page": 7,
+  "collection": [
+   "teleoperation"
+  ],
+  "quote": "All data is collected using the DROID teleoperation setup"
+ },
+ {
+  "paper": "2409.12514",
+  "dataset": "TinyVLA real-robot dataset",
+  "page": 4,
+  "collection": [
+   "teleoperation"
+  ],
+  "quote": "We collect the dataset through teleoperation."
+ },
+ {
+  "paper": "2410.07864",
+  "dataset": "RDT bimanual fine-tuning dataset",
+  "page": 11,
+  "collection": [
+   "human-collected"
+  ],
+  "quote": "Our finetuning dataset is collected by the authors of this paper along with some volunteers."
+ },
+ {
+  "paper": "2503.14734",
+  "dataset": "GR00T N1 Humanoid Pre-Training Dataset",
+  "page": 9,
+  "collection": [
+   "teleoperation"
+  ],
+  "quote": "Our internally collected dataset covers a broad range of general manipulation tasks, focused on Fourier GR1 through teleoperation."
+ },
+ {
+  "paper": "2503.14734",
+  "dataset": "GR00T simulation trajectories",
+  "page": 9,
+  "collection": [
+   "programmatically-generated"
+  ],
+  "quote": "Our synthetic datasets include 1) simulation trajectories automatically multiplied from a small number of human demonstrations within physics simulators"
+ },
+ {
+  "paper": "2506.01844",
+  "dataset": "SmolVLA community datasets",
+  "page": 5,
+  "collection": [
+   "pooled"
+  ],
+  "quote": "In this work, we selected a subset of 481 community datasets obtained from Hugging Face"
+ }
+]

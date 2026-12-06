@@ -373,6 +373,40 @@ def _page_texts(page) -> list[str]:
             norm(page.extract_text() or "")]
 
 
+SEED = Path(__file__).resolve().parents[1] / "scripts" / "dataset_seed.json"
+
+
+def seed_datasets(pdf: Path, path: Path = SEED) -> list[Fact]:
+    """The reviewed dataset rows of this paper, as dataset facts with their collection terms. Each quote must appear
+    verbatim on its stated page (whitespace aside) and each term must be a collection term, or this raises."""
+    if not path.exists():
+        return []
+    rows = [r for r in json.loads(path.read_text()) if r["paper"] == Path(pdf).stem]
+    if not rows:
+        return []
+    out, bad = [], []
+    with pdfplumber.open(pdf) as doc:
+        for r in rows:
+            wrong = [c for c in r["collection"] if c not in COLLECTION]
+            if not r["collection"] or wrong:
+                bad.append(f"p{r['page']} {r['dataset']}: collection {r['collection']} needs collection terms")
+                continue
+            if not 1 <= r["page"] <= len(doc.pages):
+                bad.append(f"p{r['page']} {r['dataset']}: no such page")
+                continue
+            q = re.sub(r"\s+", " ", r["quote"]).strip()
+            if not any(q in t for t in _page_texts(doc.pages[r["page"] - 1])):
+                bad.append(f"p{r['page']} {r['dataset']}: quote not verbatim on the page: {q!r}")
+                continue
+            out.append(Fact(quote=r["quote"], page=r["page"], entity=r["dataset"], kind="dataset",
+                            sentence=f"{r['dataset']} was collected by {', '.join(r['collection'])}.",
+                            collection=r["collection"]))
+    if bad:
+        raise ManualQuoteError(f"{path.name}: {len(bad)} seed dataset row(s) of {Path(pdf).stem} fail:\n  "
+                               + "\n  ".join(bad))
+    return out
+
+
 def manual_facts(pdf: Path, path: Path = MANUAL) -> list[Fact]:
     """The hand-reviewed training links for this paper, as model facts. Each quote must appear verbatim on its
     stated page (whitespace aside), or this raises: a reviewed link is never written on a quote that moved."""

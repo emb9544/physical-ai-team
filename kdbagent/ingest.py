@@ -247,7 +247,7 @@ def ingest(ctx: Context, pdf: Path, agent: Agent[Chunk, ChunkFacts], context: in
         else:
             cache.write_text(json.dumps([x.model_dump() for x in facts]))
     extra, reviewed = training_facts(paper)
-    extra += results_facts(paper)
+    extra += results_facts(paper) + seed_facts(ctx, paper, facts)
     # reviewed only when there are reviewed links, so a write_rows with the starter's three arguments still works
     rows = write_rows(ctx, paper, facts + extra, reviewed=reviewed) if reviewed else write_rows(ctx, paper, facts + extra)
     return Ingested(paper, facts + extra, rows, check(ctx, rows))
@@ -262,6 +262,25 @@ def training_facts(paper: Paper) -> tuple[list[Fact], set[tuple[str, str]]]:
     if found or manual:
         print(f"{len(found)} facts from the training pass, {len(manual)} reviewed links")
     return found + manual, {(f.quote, f.trained_on) for f in manual}
+
+
+def seed_facts(ctx: Context, paper: Paper, facts: list[Fact]) -> list[Fact]:
+    """The reviewed dataset rows for this paper (scripts/dataset_seed.json) as dataset facts, so links to them
+    resolve. A seed never changes a dataset that already has a row (in the lake, or from this paper's own facts
+    with a collection); its spelling joins the row's key by the compact rule."""
+    from .training import seed_datasets
+    seeds = seed_datasets(paper.pdf)  # raises if a quote is not verbatim on its page
+    if not seeds:
+        return []
+    have = set(lake_keys(KdbTools(ctx.root, ctx=ctx), "dataset"))
+    have |= {compact(canonical(f.entity)[0]) for f in facts if f.kind == "dataset" and f.collection}
+    keep = [f for f in seeds if compact(canonical(f.entity)[0]) not in have]
+    for f in seeds:
+        if f not in keep:
+            print(f"seed dataset {f.entity}: a row already exists; left as it is")
+    if keep:
+        print(f"{len(keep)} dataset rows from the seed: {', '.join(f.entity for f in keep)}")
+    return keep
 
 
 def results_facts(paper: Paper) -> list[Fact]:
@@ -377,8 +396,14 @@ def _after(page: int, box, mark: tuple, width: float) -> bool:
     return (_col(box[0], width), box[1]) >= (_col(x0, width), top - 1)
 
 
+def top_down(box, height: float) -> tuple:
+    """A find_quote box (origin at the bottom left) measured from the top of the page, as headings are."""
+    return box[0], height - box[3], box[2], height - box[1]
+
+
 def in_references(refs, page: int, box) -> bool:
-    """Whether a quote box lies inside the reference list: on or after its heading, before any appendix heading."""
+    """Whether a quote box (x0, top, x1, bottom, measured from the top of the page: see top_down) lies inside the
+    reference list: on or after its heading, before any appendix heading."""
     if refs is None:
         return False
     start_page, top, x0, width, end = refs
@@ -552,6 +577,27 @@ def merge_same_names(by_iri: dict[str, dict], lake: dict[str, str], paper_title:
     return moved
 
 
+# The robot each benchmark runs on: LIBERO and CALVIN on a Franka Panda, SIMPLER on the Google robot or WidowX.
+BENCHMARK_ROBOTS = {"calvin": {"franka-panda"}, "simpler": {"google-robot", "widowx-250"}}
+
+
+def robot_fits(benchmark: str | None, robot: str) -> bool:
+    if not benchmark:
+        return True
+    return robot in BENCHMARK_ROBOTS.get("libero" if benchmark.startswith("libero") else benchmark, {"franka-panda"})
+
+
+def result_tag(quote: str, value: float) -> str:
+    return hashlib.sha1(f"{quote}\x00{value}".encode()).hexdigest()[:6]
+
+
+# Facts dropped one by one after review: (paper, page, quote).
+DROP_FACTS = {
+    # CoT-VLA cites this as evidence for OpenVLA, but it does not name OpenVLA.
+    ("2503.22020", 6, "We evaluate our approach against four state-of-the-art baselines."),
+}
+
+
 def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tuple[str, str]] = frozenset(),
                skipped: list[dict] | None = None) -> list[str]:
     """reviewed: (quote, dataset) of hand-reviewed links, which need not name the dataset in the quote.
@@ -564,6 +610,8 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
         refs = references_start(pdf)
         in_refs = 0
         for f in facts:
+            if (paper.arxiv_id, f.page, f.quote) in DROP_FACTS:
+                continue
             if f.kind not in rows or not 1 <= f.page <= len(pdf.pages):
                 continue  # benchmarks are Terms, not rows
             if len(f.entity.split()) > 6 or f.entity.lower().startswith(("the ", "a ", "an ", "this ")):
@@ -574,7 +622,7 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
             box = boxes[0]
             if box[3] - box[1] > 150:
                 continue  # a box this tall is a false match, not one sentence
-            if in_references(refs, f.page, box):
+            if in_references(refs, f.page, top_down(box, pdf.pages[f.page - 1].height)):
                 in_refs += 1
                 continue  # a reference-list entry, not the paper's own statement
             ref = {"sha256": paper.sha256, "page": f.page, "bbox": box, "quote": f.quote}
@@ -670,6 +718,9 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
         if not emb or not task:
             print(f"skipped result {f.value} for {f.entity}: no task or robot stated in the paper")
             continue
+        if not robot_fits(f.benchmark, emb):
+            print(f"skipped result {f.value} for {f.entity}: robot {emb} does not run {f.benchmark}")
+            continue
         sig = (m_iri, suite_ := (f.suite or f.benchmark), task, emb, f.perturbation, f.metric, f.value)
         if sig in seen_results:
             # Same result stated again: one row, with this quote as a further evidence entry.
@@ -677,7 +728,7 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
                 marks.append((f.page, f.quote, f"result: {f.entity}", box))
             continue
         suite = f.suite or f.benchmark
-        tag = hashlib.sha1(f.quote.encode()).hexdigest()[:6]
+        tag = result_tag(f.quote, f.value)  # two numbers in one quote are two rows
         r_iri = (f"{ctx.iri_base}results/{paper.arxiv_id}/{m_iri.rsplit('/', 1)[-1]}/"
                  f"{suite}-{task}-{emb}-{f.perturbation or 'none'}-{tag}")
         if r_iri in rows["result"]:
