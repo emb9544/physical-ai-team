@@ -226,6 +226,7 @@ def ingest(ctx: Context, pdf: Path, agent: Agent[Chunk, ChunkFacts], context: in
         facts: list[Fact] = []
         part = Path("facts-cache") / paper.arxiv_id
         part.mkdir(parents=True, exist_ok=True)
+        skipped: list[list[int]] = []
         for chunk, prompt in pdf_chunks(paper.pdf, pages_per_chunk):
             f = part / f"{chunk.pages[0]}.json"
             if f.exists():
@@ -234,11 +235,17 @@ def ingest(ctx: Context, pdf: Path, agent: Agent[Chunk, ChunkFacts], context: in
                 guard.check(prompt, context)
                 res = extract(agent, paper.pdf, chunk.pages, prompt)
                 if res is None:
+                    skipped.append(chunk.pages)
                     continue  # skipped chunk: not cached, so a rerun tries it again
                 got = res.facts
                 f.write_text(json.dumps([x.model_dump() for x in got]))
             facts = remove_duplicate_facts(facts + got)
-        cache.write_text(json.dumps([x.model_dump() for x in facts]))
+        if skipped:
+            # No full cache: it would be read next time instead of the chunks, so the missing ones would never be
+            # retried. The per-chunk files stay, and a rerun asks the model only for the skipped pages.
+            print(f"not writing {cache}: {len(skipped)} chunk(s) skipped, pages {skipped}; rerun to retry them")
+        else:
+            cache.write_text(json.dumps([x.model_dump() for x in facts]))
     rows = write_rows(ctx, paper, facts)
     return Ingested(paper, facts, rows, check(ctx, rows))
 
@@ -255,6 +262,12 @@ def slug(name: str) -> str:
 TABLE = {"paper": "papers", "model": "models", "dataset": "datasets", "trained_on": "trained_on", "result": "results"}
 
 
+# Spellings of one dataset that slug to different keys: all map to one key, so one row.
+SAME_KEY = {k: "open-x-embodiment" for k in
+            ("openx", "open-x", "oxe", "openx-embodiment", "open-x-embodiment", "open-x-embodiment-dataset",
+             "openx-embodiment-dataset", "open-x-embodiment-oxe", "open-x-embodiment-collaboration")}
+
+
 def canonical(name: str) -> tuple[str, str, str | None]:
     """(key, full name, acronym). 'Foo Bar (FB)' and 'FB' share a key, and so do 'X' and 'X Dataset'."""
     name = re.sub(r"\s+(dataset|benchmark|model)$", "", name.strip(), flags=re.I) or name.strip()
@@ -263,18 +276,21 @@ def canonical(name: str) -> tuple[str, str, str | None]:
     if m:
         full, short = m.group(1).strip(), m.group(2)
     base = re.sub(r"\b(dataset|benchmark)\b", "", short or full, flags=re.I).strip()
-    return (slug(base) or slug(short or full)), full, short
+    key = slug(base) or slug(short or full)
+    return SAME_KEY.get(key, SAME_KEY.get(slug(full), key)), full, short
 
 def paper_title(pdf_path: Path) -> str:
-    """The title: the biggest text on page 1, in the top half, in reading order."""
+    """The title: the biggest text on page 1, in the top half, in reading order. A size whose text is shorter
+    than 3 words or 15 characters (a logo letter, a drop cap) is skipped for the next size down."""
     with pdfplumber.open(pdf_path) as pdf:
         page = pdf.pages[0]
         words = [w for w in page.extract_words(extra_attrs=["size"]) if w["top"] < page.height / 2]
-    if not words:
-        return ""
-    top = max(w["size"] for w in words)
-    big = sorted((w for w in words if w["size"] >= top - 0.5), key=lambda w: (round(w["top"]), w["x0"]))
-    return " ".join(w["text"] for w in big).strip()
+    for s in sorted({round(w["size"], 1) for w in words}, reverse=True):
+        big = sorted((w for w in words if abs(w["size"] - s) <= 0.5), key=lambda w: (round(w["top"]), w["x0"]))
+        text = " ".join(w["text"] for w in big).strip()
+        if len(text.split()) >= 3 and len(text) >= 15:
+            return text
+    return ""
 
 
 def paper_version(pdf_path: Path, arxiv_id: str) -> str | None:
@@ -361,6 +377,18 @@ def new_marks(annotated: Path, marks: list[tuple], tol: float = 2.0) -> list[tup
     return keep
 
 
+def dataset_keys(tools: KdbTools) -> dict[str, str]:
+    """Every dataset row in the lake by the canonical key of its iri, title and each alias."""
+    out: dict[str, str] = {}
+    for row in tools.query_objects(CLASS["dataset"], None, 1000):
+        iri = row["iri"]
+        for name in [iri.rsplit("/", 1)[-1], row.get("title") or ""] + _as_list(row.get("aliases")):
+            key = canonical(name)[0] if name else ""
+            if key:
+                out.setdefault(key, iri)
+    return out
+
+
 def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
     rows: dict[str, dict[str, dict]] = {"paper": {}, "model": {}, "dataset": {}, "result": {}}
     pending = []
@@ -408,6 +436,21 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
 
     # Rows another paper already wrote: merge, never replace (earlier evidence keeps its indexes).
     lake_rows = KdbTools(ctx.root, ctx=ctx)
+    # A dataset this paper names by another spelling of a row already in the lake joins that row.
+    lake_datasets = dataset_keys(lake_rows)
+    for iri in list(rows["dataset"]):
+        key = iri.rsplit("/", 1)[-1]
+        target = lake_datasets.get(key)
+        if target and target != iri:
+            row = rows["dataset"].pop(iri)
+            row["iri"] = target
+            if target in rows["dataset"]:
+                for ref in row["evidence"]:
+                    add_ref(rows["dataset"][target], ref)
+                rows["dataset"][target]["collection"] += [c for c in row["collection"]
+                                                          if c not in rows["dataset"][target]["collection"]]
+            else:
+                rows["dataset"][target] = row
     for iri, row in rows["model"].items():
         merge_existing(lake_rows.get_object(iri), row)
     for iri, row in rows["dataset"].items():
@@ -420,9 +463,12 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
     trained: dict[str, dict] = {}
     for m_iri, d_iri, role, ref in links:
         if d_iri not in rows["dataset"]:
-            d_iri = next((i for i in rows["dataset"] if d_iri.startswith(i + "-") or i.startswith(d_iri + "-")), d_iri)
-        if m_iri not in rows["model"] or d_iri not in rows["dataset"]:
-            print(f"skipped link {m_iri.rsplit('/', 1)[-1]} -> {d_iri.rsplit('/', 1)[-1]}: no row for one side")
+            d_iri = lake_datasets.get(d_iri.rsplit("/", 1)[-1]) or next(
+                (i for i in rows["dataset"] if d_iri.startswith(i + "-") or i.startswith(d_iri + "-")), d_iri)
+        known_dataset = d_iri in rows["dataset"] or d_iri in lake_datasets.values()
+        if m_iri not in rows["model"] or not known_dataset:
+            side = "model" if m_iri not in rows["model"] else "dataset (no row here or in the lake)"
+            print(f"skipped link {m_iri.rsplit('/', 1)[-1]} -> {d_iri.rsplit('/', 1)[-1]}: no {side} row")
             continue
         t_iri = f"{ctx.iri_base}trained-on/{m_iri.rsplit('/', 1)[-1]}/{d_iri.rsplit('/', 1)[-1]}"
         row = trained.setdefault(t_iri, {"iri": t_iri, "model": m_iri, "dataset": d_iri,
