@@ -288,12 +288,77 @@ def paper_version(pdf_path: Path, arxiv_id: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _same_ref(a: dict, b: dict) -> bool:
+    """The same statement: same file, page and quote (or value)."""
+    return (a.get("sha256") == b.get("sha256") and a.get("page") == b.get("page")
+            and (a.get("quote") or a.get("value")) == (b.get("quote") or b.get("value")))
+
+
 def add_ref(row: dict, ref: dict) -> bool:
-    """Append ref to row['evidence'] unless the same (page, quote) is already there. True if appended."""
-    if any(r["page"] == ref["page"] and r["quote"] == ref["quote"] for r in row["evidence"]):
+    """Append ref to row['evidence'] unless the same (file, page, quote) is already there. True if appended."""
+    if any(_same_ref(r, ref) for r in row["evidence"]):
         return False
     row["evidence"].append(ref)
     return True
+
+
+def _as_list(v) -> list:
+    if v is None:
+        return []
+    if isinstance(v, str):
+        v = json.loads(v)
+    return [json.loads(x) if isinstance(x, str) and x.startswith("{") else x for x in v]
+
+
+def merge_existing(old: dict | None, new: dict, list_columns: tuple[str, ...] = ()) -> None:
+    """Merge a row this paper builds into the row already in the lake, so an upsert (which replaces list columns
+    whole) never drops what earlier papers wrote. Old evidence keeps its order and indexes and new refs are
+    appended; the existing title and description stay, other names become aliases; list columns are unioned."""
+    if not old:
+        return
+    evidence = _as_list(old.get("evidence"))
+    for ref in new.get("evidence", []):
+        if not any(_same_ref(r, ref) for r in evidence):
+            evidence.append(ref)
+    new["evidence"] = evidence
+    if "title" in new and old.get("title"):
+        names = set(_as_list(old.get("aliases"))) | set(new.get("aliases", [])) | {new["title"]}
+        new["title"] = old["title"]
+        aliases = sorted(n for n in names if n and n != new["title"])
+        if aliases:
+            new["aliases"] = aliases
+    if "description" in new and old.get("description"):
+        new["description"] = old["description"]
+    for col in list_columns:
+        merged = _as_list(old.get(col))
+        merged += [x for x in new.get(col, []) if x not in merged]
+        new[col] = merged
+
+
+def existing_highlights(annotated: Path) -> dict[int, list[tuple[float, float, float, float]]]:
+    """The boxes of the highlights already in an annotated copy, by page counted from 1."""
+    if not annotated.exists():
+        return {}
+    from pypdf import PdfReader
+    boxes: dict[int, list] = {}
+    for n, page in enumerate(PdfReader(annotated).pages, 1):
+        for a in page.get("/Annots") or []:
+            a = a.get_object()
+            if a.get("/Subtype") == "/Highlight" and a.get("/Rect"):
+                boxes.setdefault(n, []).append(tuple(float(v) for v in a["/Rect"]))
+    return boxes
+
+
+def new_marks(annotated: Path, marks: list[tuple], tol: float = 2.0) -> list[tuple]:
+    """The marks not highlighted yet: drop one whose box is within tol points of a highlight on its page."""
+    have = existing_highlights(annotated)
+    keep = []
+    for m in marks:
+        page, box = m[0], m[3] if len(m) > 3 else None
+        if box is not None and any(all(abs(a - b) <= tol for a, b in zip(box, h)) for h in have.get(page, [])):
+            continue
+        keep.append(m)
+    return keep
 
 
 def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
@@ -341,6 +406,13 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
             if aliases:
                 row["aliases"] = aliases
 
+    # Rows another paper already wrote: merge, never replace (earlier evidence keeps its indexes).
+    lake_rows = KdbTools(ctx.root, ctx=ctx)
+    for iri, row in rows["model"].items():
+        merge_existing(lake_rows.get_object(iri), row)
+    for iri, row in rows["dataset"].items():
+        merge_existing(lake_rows.get_object(iri), row, ("collection",))
+
     for iri in [i for i, r in rows["dataset"].items() if not r["collection"]]:
         print(f"skipped dataset {iri}: no quote states how it was collected")
         del rows["dataset"][iri]
@@ -356,6 +428,11 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
         row = trained.setdefault(t_iri, {"iri": t_iri, "model": m_iri, "dataset": d_iri,
                                          "role": ROLE[role], "evidence": []})
         add_ref(row, ref)
+    for t_iri, row in trained.items():
+        old = lake_rows.get_object(t_iri)
+        merge_existing(old, row)
+        if old and old.get("role"):
+            row["role"] = old["role"]  # the role an earlier paper stated stays
     rows["trained_on"] = trained
 
     from collections import Counter
@@ -415,7 +492,8 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
     # 1. Highlight the quotes in the annotated copy (existing highlights are kept).
     annotated = ctx.root / "annotated" / f"{paper.arxiv_id}.pdf"
     annotated.parent.mkdir(exist_ok=True)
-    found = highlight(paper.pdf, annotated, marks)
+    marks = new_marks(annotated, marks)  # a re-ingest must not highlight the same quote twice
+    found = highlight(paper.pdf, annotated, marks) if marks or not annotated.exists() else []
     if not all(found):
         print(f"warning: {found.count(False)} quote(s) not found when highlighting")
 
