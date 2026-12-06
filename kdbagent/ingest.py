@@ -327,7 +327,8 @@ def quote_names(quote: str, name: str) -> bool:
 REFERENCES = re.compile(r"^(?:\d+\.?|[IVX]+\.)?\s*(references|r\s?eferences|bibliography)$", re.I)
 
 
-APPENDIX = re.compile(r"^(APPENDIX|Appendix|APPENDICES|Appendices|SUPPLEMENTARY|Supplementary)\b|^[A-H](?:\.|\s)\s*[A-Z][A-Za-z-]+")
+APPENDIX = re.compile(r"^(APPENDIX|Appendix|APPENDICES|Appendices|SUPPLEMENTARY|Supplementary)\b|^[A-H](?:\.|\s)\s*[A-Z][A-Za-z-]+"
+                      r"|^(APPENDIX|Appendix) ?[A-Z]\b")  # also run together: "APPENDIXA" (RoboVLMs)
 
 
 def _heading_lines(page):

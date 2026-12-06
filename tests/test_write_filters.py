@@ -103,3 +103,19 @@ def test_pages_before_the_references_and_the_appendix_after_them_are_kept():
     assert in_references(refs, 3, (60, 420, 500, 440))
     assert in_references(refs, 4, (60, 100, 500, 120))
     assert not in_references(refs, 5, (60, 130, 500, 150))  # the appendix after the references
+
+
+@pytest.mark.parametrize("text, yes", [("APPENDIXA", True), ("APPENDIX A", True), ("Appendix B", True),
+                                       ("APPENDIXD", True), ("APPENDIX", True), ("APPENDIXES OF X, 2020.", False),
+                                       ("Appendixes", False)])
+def test_run_together_appendix_headings(text, yes):
+    assert _is_appendix_heading(text) is yes
+
+
+def test_robovlms_reference_list_ends_at_appendix_a():
+    pdf_path = Path(__file__).resolve().parents[1] / "kdb" / "papers" / "2412.14058.pdf"
+    if not pdf_path.exists():
+        pytest.skip("RoboVLMs PDF is not here")
+    with pdfplumber.open(pdf_path) as pdf:
+        refs = references_start(pdf)
+    assert refs[0] == 23 and refs[4][0] == 26
