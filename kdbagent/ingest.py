@@ -491,8 +491,10 @@ def dataset_keys(tools: KdbTools) -> dict[str, str]:
     return out
 
 
-def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tuple[str, str]] = frozenset()) -> list[str]:
-    """reviewed: (quote, dataset) of hand-reviewed links, which need not name the dataset in the quote."""
+def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tuple[str, str]] = frozenset(),
+               skipped: list[dict] | None = None) -> list[str]:
+    """reviewed: (quote, dataset) of hand-reviewed links, which need not name the dataset in the quote.
+    skipped: if given, gets one entry per trained_on link dropped for want of a dataset row."""
     rows: dict[str, dict[str, dict]] = {"paper": {}, "model": {}, "dataset": {}, "result": {}}
     pending = []
     marks = []  # (page, quote, comment, bbox) for the highlights
@@ -532,7 +534,8 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
                     and not quote_names(f.quote, f.trained_on)):
                 print(f"skipped link {key} -> {canonical(f.trained_on)[0]}: the quote does not name {f.trained_on}")
             elif f.kind == "model" and f.trained_on and f.role:
-                links.append((iri, f"{ctx.iri_base}datasets/{canonical(f.trained_on)[0]}", f.role, ref))
+                links.append((iri, f"{ctx.iri_base}datasets/{canonical(f.trained_on)[0]}", f.role, ref,
+                              (f.entity, f.trained_on)))
             if f.kind == "dataset":
                 for c in f.collection:
                     if COLLECTION[c] not in row["collection"]:
@@ -574,7 +577,7 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
         del rows["dataset"][iri]
 
     trained: dict[str, dict] = {}
-    for m_iri, d_iri, role, ref in links:
+    for m_iri, d_iri, role, ref, (model_name, dataset_name) in links:
         if d_iri not in rows["dataset"]:
             d_iri = lake_datasets.get(d_iri.rsplit("/", 1)[-1]) or next(
                 (i for i in rows["dataset"] if d_iri.startswith(i + "-") or i.startswith(d_iri + "-")), d_iri)
@@ -582,6 +585,9 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
         if m_iri not in rows["model"] or not known_dataset:
             side = "model" if m_iri not in rows["model"] else "dataset (no row here or in the lake)"
             print(f"skipped link {m_iri.rsplit('/', 1)[-1]} -> {d_iri.rsplit('/', 1)[-1]}: no {side} row")
+            if skipped is not None and m_iri in rows["model"]:
+                skipped.append({"paper": paper.arxiv_id, "model": model_name, "dataset": dataset_name,
+                                "dataset_key": d_iri.rsplit("/", 1)[-1], "page": ref["page"]})
             continue
         t_iri = f"{ctx.iri_base}trained-on/{m_iri.rsplit('/', 1)[-1]}/{d_iri.rsplit('/', 1)[-1]}"
         row = trained.setdefault(t_iri, {"iri": t_iri, "model": m_iri, "dataset": d_iri,
