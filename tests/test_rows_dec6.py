@@ -33,7 +33,7 @@ def test_the_cot_vla_line_is_dropped_as_openvla_evidence():
 
 def test_every_seed_row_is_verbatim_and_has_terms():
     rows = json.loads(T.SEED.read_text())
-    assert len(rows) == 16
+    assert len(rows) == 17
     names = {r["dataset"] for r in rows}
     assert {"LIBERO", "DROID", "RT-1 robot dataset"} <= names and not names & {"Ego4D", "WebLI"}
     for paper in sorted({r["paper"] for r in rows}):
@@ -83,3 +83,22 @@ def test_droid_is_not_a_model():
     model_quotes = {(f["page"], f["quote"]) for f in _json.loads(cache.read_text())
                     if f["kind"] == "model" and f["entity"] == "DROID"}
     assert model_quotes and all(("2403.12945", p, q) in I.DROP_FACTS for p, q in model_quotes)
+
+
+@pytest.mark.parametrize("kind, name, junk", [
+    ("model", "Vision-Language-Action models", True), ("model", "Vision-Language-Action (VLA) models", True),
+    ("model", "vision-language-action", True), ("model", "VLAs", True), ("model", "models", True),
+    ("dataset", "VLA", True), ("model", "LIBERO-Plus", True), ("model", "SIMPLER", True), ("model", "CALVIN", True),
+    ("dataset", "LIBERO", False), ("dataset", "CALVIN", False), ("model", "OpenVLA", False),
+    ("model", "OpenVLA-OFT_m", False), ("model", "VLA-Adapter", False), ("model", "π0", False),
+    ("result", "models", False),
+])
+def test_categories_and_benchmarks_are_not_entities(kind, name, junk):
+    assert I.junk_entity(kind, name, I.benchmark_names(PAPERS.parent)) is junk
+
+
+def test_an_entity_drop_keeps_the_seed_on_the_same_sentence():
+    q = ("Leveraging our highly automated generalization pipeline, we constructed an extensive training "
+         "dataset comprising over 20,000 successful trajectories.")
+    keys = lambda entity: {("2510.13626", 8, q), ("2510.13626", 8, q, entity)}  # noqa: E731
+    assert keys("LIBERO") & I.DROP_FACTS and not keys("LIBERO-Plus generalized training dataset") & I.DROP_FACTS

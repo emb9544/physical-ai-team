@@ -247,7 +247,7 @@ def ingest(ctx: Context, pdf: Path, agent: Agent[Chunk, ChunkFacts], context: in
         else:
             cache.write_text(json.dumps([x.model_dump() for x in facts]))
     extra, reviewed = training_facts(paper)
-    extra += results_facts(paper) + seed_facts(ctx, paper, facts)
+    extra += results_facts(paper) + seed_facts(ctx, paper, facts) + manual_evidence(paper)
     # reviewed only when there are reviewed links, so a write_rows with the starter's three arguments still works
     rows = write_rows(ctx, paper, facts + extra, reviewed=reviewed) if reviewed else write_rows(ctx, paper, facts + extra)
     return Ingested(paper, facts + extra, rows, check(ctx, rows))
@@ -288,6 +288,7 @@ def results_facts(paper: Paper) -> list[Fact]:
     write_rows checks like any other: quote on its page, a model row, ontology Terms."""
     path = Path("facts-cache") / f"{paper.arxiv_id}.results.json"
     found = [Fact.model_validate(x) for x in json.loads(path.read_text())] if path.exists() else []
+    found = [f.model_copy(update=RESULT_FIXES.get((paper.arxiv_id, f.page, f.quote), {})) for f in found]
     if found:
         print(f"{len(found)} facts from the results pass")
     return found
@@ -600,7 +601,55 @@ DROP_FACTS = {
     ("2403.12945", 10, "Qualitatively, we find that policies co-trained with DROID perform smoother, more precise motions, "
                        "allowing them to solve long-horizon tasks like lentil cooking even in the presence of unseen "
                        "distractor objects."),
+    # Real-robot results labelled as LIBERO / SIMPLER, found while reading LIBERO-Plus (results pass).
+    ("2503.19757", 7, "Overall, Dita achieves a 63.8% success rate on two-step"),
+    ("2501.15830", 16, "Our model with ZoeDepth achieves 72.7% ACC, surpassing models with sensordepth (70.5%) and "
+                       "without depth (45.4%)."),
+    # About LIBERO-Plus's own generalized training dataset, extracted as evidence for LIBERO. A fourth element
+    # drops the fact only for that entity: the same sentence is the reviewed seed for the LIBERO-Plus dataset.
+    ("2510.13626", 8, "Leveraging our highly automated generalization pipeline, we constructed an extensive training "
+                      "dataset comprising over 20,000 successful trajectories.", "LIBERO"),
 }
+# Reviewed corrections to results-pass facts, by (paper, page, quote): the fields to set.
+RESULT_FIXES = {
+    ("2504.19854", 9, "As shown in Table 2, NORA-LONG achieves the highest average success rate (87.9%) across all "
+                      "methods, demonstrating strong generalization in both short- and long-horizon scenarios."):
+        {"task": "manipulation"},  # the average of all four LIBERO suites, not a long-horizon task
+}
+MANUAL_EVIDENCE = Path(__file__).resolve().parents[1] / "scripts" / "manual_evidence.json"
+
+
+def manual_evidence(paper: Paper) -> list[Fact]:
+    """Reviewed model evidence for this paper (scripts/manual_evidence.json); a quote not on its page raises."""
+    rows = [r for r in json.loads(MANUAL_EVIDENCE.read_text()) if r["paper"] == paper.arxiv_id]
+    if not rows:
+        return []
+    with pdfplumber.open(paper.pdf) as pdf:
+        bad = [r for r in rows if not find_quote(pdf.pages[r["page"] - 1], r["quote"])]
+    if bad:
+        raise ValueError(f"manual evidence not verbatim on its page: {[(r['page'], r['quote'][:60]) for r in bad]}")
+    return [Fact(kind="model", entity=r["entity"], page=r["page"], quote=r["quote"], sentence=r["quote"]) for r in rows]
+
+
+# A name that is a category, not one model or dataset: "Vision-Language-Action (VLA) models", "VLAs", "models".
+GENERIC_NAME = re.compile(r"(vision[- ]?language[- ]?action|vla)?s?\s*(\(vlas?\))?\s*(models?|policies|vlas?)?", re.I)
+
+
+def benchmark_names(root) -> set[str]:
+    """The compact names of every benchmark Term in the kDB: its title, preferred and other labels."""
+    import yaml
+    names = set()
+    for page in Path(root, "ontology", "robotics", "benchmarks").glob("*.md"):
+        meta = yaml.safe_load(page.read_text(encoding="utf-8")[3:].partition("\n---")[0]) or {}
+        names |= {compact(n) for n in [meta.get("title"), meta.get("pref_label"), *(meta.get("alt_labels") or [])] if n}
+    return names
+
+
+def junk_entity(kind: str, name: str, benchmarks: set[str]) -> bool:
+    """A model or dataset fact whose entity is a category, or a model fact named after a benchmark."""
+    if kind not in ("model", "dataset") or not name.strip():
+        return False
+    return bool(GENERIC_NAME.fullmatch(name.strip())) or (kind == "model" and compact(name) in benchmarks)
 
 
 def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tuple[str, str]] = frozenset(),
@@ -611,16 +660,20 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tupl
     pending = []
     marks = []  # (page, quote, comment, bbox) for the highlights
     links = []
+    benchmarks = benchmark_names(ctx.root)
     with pdfplumber.open(paper.pdf) as pdf:
         refs = references_start(pdf)
         in_refs = 0
         for f in facts:
-            if (paper.arxiv_id, f.page, f.quote) in DROP_FACTS:
+            if {(paper.arxiv_id, f.page, f.quote), (paper.arxiv_id, f.page, f.quote, f.entity)} & DROP_FACTS:
                 continue
             if f.kind not in rows or not 1 <= f.page <= len(pdf.pages):
                 continue  # benchmarks are Terms, not rows
             if len(f.entity.split()) > 6 or f.entity.lower().startswith(("the ", "a ", "an ", "this ")):
                 continue  # a phrase, not a name
+            if junk_entity(f.kind, f.entity, benchmarks):
+                print(f"skipped {f.kind} {f.entity!r} p{f.page}: a category or a benchmark, not one {f.kind}")
+                continue
             boxes = find_quote(pdf.pages[f.page - 1], f.quote)
             if not boxes:
                 continue  # the quote is not where the model said

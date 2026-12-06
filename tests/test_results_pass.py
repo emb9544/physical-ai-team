@@ -81,6 +81,9 @@ def test_ingest_reads_the_results_cache(monkeypatch, tmp_path):
     ("UniVLA", 11.1, "UniVLA surpasses CLOVER by 11.1%.", {"univla"}, "is a change"),
     ("UniVLA", 18.5, "UniVLA gets an 18.5% increase in success rate.", {"univla"}, "is a change"),
     ("SimpleVLA-RL", 15.0, "SimpleVLA-RL achieves 5%-15% improvements.", {"simplevlarl"}, "is a change"),
+    ("OpenVLA-OFT_m+PT", 79.6, "AsshowninTable2,ourmethodachievesthehighestoverallsuccessrate(79.6%),outperformingall",
+     {"openvlaoftmpt"}, None),
+    ("OpenVLA-OFT_m+PT", 79.6, "Four baselines reach 79.6%.", {"openvlaoftmpt"}, "does not name"),
 ])
 def test_attribution(entity, value, quote, own, why):
     got = R.attribution(entity, value, quote, own)

@@ -63,6 +63,9 @@ OWN = {
     "2501.09747": ["π0-FAST"], "2503.14734": ["GR00T N1"], "2504.19854": ["NORA"], "2502.19645": ["OpenVLA-OFT"],
     "2509.09674": ["SimpleVLA-RL"], "2506.01844": ["SmolVLA"], "2501.15830": ["SpatialVLA"],
     "2505.06111": ["UniVLA"], "2504.16054": ["π0.5"],
+    # LIBERO-Plus's own model is Table 2's "Ours (+PT)": OpenVLA-OFT post-trained on its generalized dataset, over
+    # the baseline it calls OpenVLA-OFT_m (the official mix-SFT weights, p16), which is a different model.
+    "2510.13626": ["OpenVLA-OFT_m+PT"],
 }
 
 # The library's models (spec, inputs page). A sentence that names one that is not the paper's own is skipped.

@@ -14,10 +14,9 @@ ROWS = json.loads(T.MANUAL.read_text())
 
 
 def test_the_manual_file_has_the_approved_rows_and_roles():
-    assert len(ROWS) == 52
+    assert len(ROWS) == 53
     assert all(set(r) == {"paper", "model", "dataset", "role", "page", "quote"} for r in ROWS)
     assert all(r["role"] in ROLE for r in ROWS)
-    assert "2510.13626" not in {r["paper"] for r in ROWS}
     assert all(len(r["quote"].split()) < 25 for r in ROWS)
 
 

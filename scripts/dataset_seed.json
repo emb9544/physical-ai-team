@@ -143,5 +143,14 @@
    "pooled"
   ],
   "quote": "In this work, we selected a subset of 481 community datasets obtained from Hugging Face"
+ },
+ {
+  "paper": "2510.13626",
+  "dataset": "LIBERO-Plus generalized training dataset",
+  "page": 8,
+  "collection": [
+   "programmatically-generated"
+  ],
+  "quote": "Leveraging our highly automated generalization pipeline, we constructed an extensive training dataset comprising over 20,000 successful trajectories."
  }
 ]

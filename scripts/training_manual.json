@@ -414,5 +414,13 @@
   "role": "fine-tuning",
   "page": 2,
   "quote": "we fine-tuned the RDT on a self-collected multi-task bimanual dataset comprising over 6K+ trajectories"
+ },
+ {
+  "paper": "2510.13626",
+  "model": "OpenVLA-OFT_m+PT",
+  "dataset": "LIBERO-Plus generalized training dataset",
+  "role": "fine-tuning",
+  "page": 8,
+  "quote": "Using this dataset, we conducted mixed fine-tuning starting from the official OpenVLA-OFT weights."
  }
 ]

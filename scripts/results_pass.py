@@ -121,8 +121,14 @@ INSTRUCTIONS = (
     "a quote: one sentence of the running text or of a table or figure caption, copied word for word, that "
     "contains the value. A table row is not a quote; a number that appears only in a table cannot be returned. "
     "Skip real-robot experiments and any number not on these benchmarks. Return an empty list if the pages have "
-    "none."
+    "none. LIBERO-Plus (benchmark and suite libero-plus) is LIBERO under perturbations: for a number on one "
+    "perturbation give it as perturbation (camera-viewpoint, robot-initial-state, language-instruction, "
+    "light-conditions, background-texture, sensor-noise, object-layout); leave perturbation empty for an overall "
+    "score."
 )
+
+
+LIBERO_SUITES = {"libero-spatial", "libero-object", "libero-goal", "libero-long", "libero-90"}
 
 
 def _value_forms(v: float) -> set[str]:
@@ -146,7 +152,8 @@ def attribution(entity: str, value: float, quote: str, own: set[str]) -> list[st
     """The quote must name the model (or say our/we for one of the paper's own models) and give a score."""
     out = []
     key, cq = I.compact(I.canonical(entity)[0]), I.compact(quote)
-    if key not in cq and not (key in own and re.search(r"\b(our|ours|we)\b", quote, re.I)):
+    # "our" also run together with the next word, as some PDFs' text is ("ourmethodachieves"); not "four", "your"
+    if key not in cq and not (key in own and re.search(r"(?:^|[^a-z])our|\bwe\b", quote, re.I)):
         out.append(f"the quote does not name {entity}")
     if is_change(value, quote):
         out.append(f"{value} is a change (improvement or gap) in the quote, not a score")
@@ -168,8 +175,7 @@ def problems(f: ResultFact, chunk: Chunk, pdf, models: set[str]) -> list[str]:
         out.append(f"{f.value} does not appear in the quote {f.quote!r}")
     if f.embodiment not in FITS.get(f.benchmark, {"franka-panda"}):
         out.append(f"{f.embodiment} is not a robot of {f.benchmark}")
-    if (f.benchmark == "libero") != f.suite.startswith("libero") or (
-            f.benchmark != "libero" and f.suite != f.benchmark):
+    if f.suite != f.benchmark and not (f.benchmark == "libero" and f.suite in LIBERO_SUITES):
         out.append(f"suite {f.suite} does not belong to benchmark {f.benchmark}")
     out += attribution(f.entity, f.value, f.quote, own_keys(chunk.document))
     if I.compact(I.canonical(f.entity)[0]) not in models:
@@ -184,7 +190,9 @@ def paper_models(pdf_path: Path) -> dict[str, str]:
     facts = [I.Fact.model_validate(x) for x in json.loads(cache.read_text())] if cache.exists() else []
     tj = CACHE / f"{pdf_path.stem}.training.json"
     facts += (training.as_facts(tj) if tj.exists() else []) + training.manual_facts(pdf_path)
-    names = training.OWN.get(pdf_path.stem, []) + [f.entity for f in facts if f.kind == "model"]
+    benchmarks = I.benchmark_names(Path(__file__).resolve().parents[1] / "kdb")
+    names = training.OWN.get(pdf_path.stem, []) + [f.entity for f in facts if f.kind == "model"
+                                                     and not I.junk_entity("model", f.entity, benchmarks)]
     out: dict[str, str] = {}
     for n in names:
         out.setdefault(I.compact(I.canonical(n)[0]), n)
@@ -279,13 +287,17 @@ def main() -> int:
     p.add_argument("--request-limit", type=int, default=6, help="model requests per chunk, retries included")
     p.add_argument("--price-in", type=float, default=0.40, help="USD per million input tokens")
     p.add_argument("--price-out", type=float, default=1.60, help="USD per million output tokens")
+    p.add_argument("--pages", type=int, nargs="+", help="read only these pages (the paper's numbers in sentences)")
+    p.add_argument("--held-out", action="store_true", help="allow 2510.13626, the paper of Submission 2")
     p.add_argument("--report", type=Path, help="write every chunk's numbers and every rejection here (JSON)")
     args = p.parse_args()
-    pdfs = [x for x in args.pdfs if x.stem != "2510.13626"]
+    pdfs = [x for x in args.pdfs if args.held_out or x.stem != "2510.13626"]
 
     plan = {}
     for pdf in pdfs:
         sel = select_pages(pdf)
+        if args.pages:  # chosen by hand: every page given, whether or not the rule would pick it
+            sel = [{"page": n, "kind": "body", "bench": True, "numbers": 0} for n in args.pages]
         plan[pdf] = sel
         if args.pages_only:
             own = ", ".join(training.OWN.get(pdf.stem, [])) or "-"
