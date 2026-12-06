@@ -68,3 +68,38 @@ def test_two_columns_left_body_stays_when_references_start_on_the_right():
 ])
 def test_appendix_headings(text, ok):
     assert _is_appendix_heading(text) == ok
+
+
+class _Page:
+    """A stand-in for a pdfplumber page: one word per line, at the given heights."""
+    width = 600
+
+    def __init__(self, lines):
+        self.lines = lines
+
+    def extract_words(self, **_):
+        return [{"text": t, "top": top, "x0": 60} for top, t in self.lines]
+
+
+class _Pdf:
+    def __init__(self, pages):
+        self.pages = [_Page(p) for p in pages]
+
+
+def test_no_references_heading_means_no_filtering():
+    pdf = _Pdf([[(80, "Title")], [(80, "Method")], [(80, "Conclusion")]])
+    refs = references_start(pdf)
+    assert refs is None
+    assert not any(in_references(refs, p, (60, 100, 500, 120)) for p in (1, 2, 3))
+
+
+def test_pages_before_the_references_and_the_appendix_after_them_are_kept():
+    pdf = _Pdf([[(80, "Title")], [(80, "Appendix")], [(400, "References")], [(80, "Smith")],
+                [(80, "APPENDIX"), (120, "Details")]])
+    refs = references_start(pdf)
+    assert refs[0] == 3 and refs[4][0] == 5
+    assert not in_references(refs, 2, (60, 100, 500, 120))  # an appendix page before the references
+    assert not in_references(refs, 3, (60, 100, 500, 120))  # body text above the heading
+    assert in_references(refs, 3, (60, 420, 500, 440))
+    assert in_references(refs, 4, (60, 100, 500, 120))
+    assert not in_references(refs, 5, (60, 130, 500, 150))  # the appendix after the references
