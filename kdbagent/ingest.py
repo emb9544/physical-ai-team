@@ -595,6 +595,11 @@ def result_tag(quote: str, value: float) -> str:
 DROP_FACTS = {
     # CoT-VLA cites this as evidence for OpenVLA, but it does not name OpenVLA.
     ("2503.22020", 6, "We evaluate our approach against four state-of-the-art baselines."),
+    # DROID extracted as a model from this line; DROID is a dataset, and a model row of the same name fails
+    # project.entity once the dataset row exists.
+    ("2403.12945", 10, "Qualitatively, we find that policies co-trained with DROID perform smoother, more precise motions, "
+                       "allowing them to solve long-horizon tasks like lentil cooking even in the presence of unseen "
+                       "distractor objects."),
 }
 
 

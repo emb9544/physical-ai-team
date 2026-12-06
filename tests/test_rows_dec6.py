@@ -73,3 +73,13 @@ def test_a_seed_never_touches_a_dataset_that_has_a_row(monkeypatch):
 
     got = I.seed_facts(Ctx(), I.Paper(Path("2403.12945.pdf"), "sha"), [])
     assert [f.entity for f in got] == ["DROID"]
+
+
+def test_droid_is_not_a_model():
+    import json as _json
+    cache = Path(__file__).resolve().parents[1] / "facts-cache" / "2403.12945.json"
+    if not cache.exists():
+        pytest.skip("no DROID cache here")
+    model_quotes = {(f["page"], f["quote"]) for f in _json.loads(cache.read_text())
+                    if f["kind"] == "model" and f["entity"] == "DROID"}
+    assert model_quotes and all(("2403.12945", p, q) in I.DROP_FACTS for p, q in model_quotes)
