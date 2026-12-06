@@ -28,7 +28,7 @@ from pathlib import Path
 import pdfplumber
 from kdb_tools.locate import find_quote
 
-from .ingest import COLLECTION, ROLE, Fact, canonical, paper_title
+from .ingest import COLLECTION, ROLE, Fact, canonical
 
 # Datasets a model can be trained on: title -> spellings. Short all-caps spellings match case-sensitively.
 DATASETS: dict[str, list[str]] = {
@@ -75,7 +75,7 @@ TRAIN = re.compile(r"\b(pre-?train\w*|co-?fine-?tun\w*|co-?train\w*|fine-?tun\w*
 OWN_CUE = re.compile(r"\b(we|our|ours)\b", re.I)
 REFERENCE = re.compile(r"arXiv preprint|\bIn Proceedings\b|\bConference on\b|\bJournal of\b|https?://|"
                        r"^\s*\[\d+\]|\bpp\. ?\d", re.I)
-NEGATION = re.compile(r"\b(not|no|none|without|never|instead of|rather than|exclud\w*|ablat\w*|remov\w*|denoted as)\b", re.I)
+NEGATION = re.compile(r"\b(not|no|none|without|never|instead of|rather than|exclud\w*|ablat\w*|remov\w*|denoted as|lacks?|lacking)\b", re.I)
 EVALUATION = re.compile(r"\b(evaluat\w*|benchmark\w*|success rates?|outperform\w*|surpass\w*|state[- ]of[- ]the[- ]art|"
                         r"compar\w*|achiev\w*|attain\w*)\b", re.I)
 NEAR = 120  # the role keyword must be this close to the dataset's name ...
@@ -103,7 +103,17 @@ def role_of(sentence: str, dataset: str, at: int | None = None) -> str | None:
         pick = before[-1] if before else (words[0] if words else None)
         if pick is None:
             return None
-        s = pick.group(0) + " " + s[max(0, pick.start() - 40):pick.end() + 80]
+        context = s
+        s = pick.group(0)  # the chosen keyword alone decides the role; the sentence only adds web/cross-embodiment
+        if s == "lora":
+            return "lora-fine-tuning"
+        if re.search(r"co-?fine-?tun|co-?train", s):
+            web = dataset == "WebLI" or re.search(r"\b(web|internet|vision-language data|vqa)\b", context)
+            return "web-data-co-fine-tuning" if web else "co-training"
+        if re.search(r"pre-?train", s):
+            cross = "cross-embodiment" in context or dataset == "Open X-Embodiment"
+            return "cross-embodiment-pretraining" if cross else "pretraining"
+        return "fine-tuning"
     if re.search(r"\blora\b", s):
         return "lora-fine-tuning"
     if re.search(r"co-?fine-?tun|co-?train", s):
@@ -138,8 +148,8 @@ def collection_of(sentence: str) -> list[str]:
         terms.append("programmatically-generated")
     if re.search(r"crowd-?sourc|collected by (humans?|people|operators)|human operators|human teleoperat", s):
         terms.append("human-collected")
-    if re.search(r"\bpool\w*|aggregat\w*|consolidat\w*|combin\w* (\d+ |several |many |existing )*datasets|"
-                 r"collection of \d+", s):
+    if re.search(r"\bpooled\b|\b(pool|aggregat|consolidat|combin)\w* (of |together )?(\d+ |several |many |existing |"
+                 r"individual |\w+ ){0,2}(robot )?datasets|collection of \d+", s):
         terms.append("cross-embodiment-pooling" if re.search(r"embodiment|robot (types|platforms)|\d+ robots", s)
                      else "pooled")
     return terms
@@ -167,27 +177,14 @@ def _names_model(sentence: str, name: str) -> bool:
     return bool(re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", sentence, re.I))
 
 
-def own_models(pdf: Path, facts: list[Fact]) -> list[str]:
-    """The paper's own models: from the library table when the paper is in it; otherwise the short name before
-    ':' in the title, and model facts whose quote names the model and says the paper proposes it."""
-    if pdf.stem in OWN:
-        return list(OWN[pdf.stem])
-    names = []
-    head = paper_title(pdf).split(":")[0].strip()
-    if head and len(head.split()) <= 2 and re.search(r"[A-Z].*[A-Z0-9]|\d", head):
-        names.append(head)
-    for f in facts:
-        if (f.kind == "model" and _names_model(f.quote, f.entity) and
-                re.search(r"\bwe (propose|present|introduce|call|name|develop)\b|\bour (model|method|approach|"
-                          r"policy|framework)\b", f.quote, re.I)):
-            names.append(f.entity.strip())
-    seen, out = set(), []
-    for n in names:
-        k = canonical(n)[0]
-        if k and k not in seen:
-            seen.add(k)
-            out.append(n)
-    return out
+# Dataset and benchmark papers have no own model; the finder only looks for how their own dataset was collected.
+OWN_DATASET = {"2112.03227": "CALVIN", "2306.03310": "LIBERO", "2308.12952": "BridgeData V2", "2403.12945": "DROID"}
+
+
+def own_models(pdf: Path, facts: list[Fact] | None = None) -> list[str]:
+    """The paper's own models, from the library table only: a paper not in it (a dataset, benchmark or study paper)
+    has none, so the finder links nothing for it."""
+    return list(OWN.get(pdf.stem, []))
 
 
 def _columns(page) -> list:
@@ -288,11 +285,14 @@ def find(pdf: Path, facts: list[Fact]) -> dict:
                     if link not in result["links"]:
                         result["links"].append(link)
                         linked.add(title)
+        if pdf.stem in OWN_DATASET:
+            linked.add(OWN_DATASET[pdf.stem])
         for title in sorted(linked):  # a collection quote for each linked dataset, if the paper has one
             got = None
             for n, page, sents in pages:
                 for s in sents:
-                    if title not in [t for t, _ in datasets_in(s)] or REFERENCE.search(s) or CAPTION.search(s):
+                    if (title not in [t for t, _ in datasets_in(s)] or REFERENCE.search(s) or CAPTION.search(s)
+                            or EVALUATION.search(s) or NEGATION.search(s)):
                         continue
                     terms = collection_of(s)
                     if terms and _locate(page, s) is not None:

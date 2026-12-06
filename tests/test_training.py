@@ -104,3 +104,17 @@ def test_as_facts_turns_links_and_collections_into_facts(tmp_path):
         "model", "Octo", "Open X-Embodiment", "pretraining")
     assert facts[1].kind == "dataset" and facts[1].collection == ["cross-embodiment-pooling"]
     assert T.as_facts(tmp_path / "missing.json") == []
+
+
+def test_the_chosen_keyword_alone_decides_the_role():
+    s = "Hyperparameters for pre-training For fine-tuning on LIBERO [37] we fine-tune the model."
+    assert T.role_of(s, "LIBERO", s.index("LIBERO")) == "fine-tuning"
+
+
+def test_a_benchmark_setting_named_aggregation_is_not_pooling():
+    assert T.collection_of("Our model trained on the OXE mixture surpasses RT-2-X in Variant Aggregation.") == []
+
+
+def test_dataset_papers_have_no_own_model():
+    for arxiv_id in ["2112.03227", "2306.03310", "2308.12952", "2403.12945", "2405.05941", "2505.19789"]:
+        assert T.own_models(Path(f"{arxiv_id}.pdf")) == []

@@ -283,6 +283,77 @@ def canonical(name: str) -> tuple[str, str, str | None]:
     key = slug(base) or slug(short or full)
     return SAME_KEY.get(key, SAME_KEY.get(slug(full), key)), full, short
 
+def quote_names(quote: str, name: str) -> bool:
+    """Whether the quote names this dataset: its name, acronym or one of its known spellings, as whole words."""
+    key, full, short = canonical(name)
+    q = f"-{slug(quote)}-"
+    spellings = {slug(full), slug(short or ""), key} | {k for k, v in SAME_KEY.items() if v == key}
+    if any(s and f"-{s}-" in q for s in spellings):
+        return True
+    from .training import datasets_in  # the finder's catalog of spellings (e.g. Bridge-V2 for BridgeData V2)
+    return any(canonical(t)[0] == key for t, _ in datasets_in(quote))
+
+
+REFERENCES = re.compile(r"^(?:\d+\.?|[IVX]+\.)?\s*(references|r\s?eferences|bibliography)$", re.I)
+
+
+APPENDIX = re.compile(r"^(APPENDIX|Appendix|APPENDICES|Appendices|SUPPLEMENTARY|Supplementary)\b|^[A-H](?:\.|\s)\s*[A-Z][A-Za-z-]+")
+
+
+def _heading_lines(page):
+    """Each text line, split at the middle when it holds two columns: (top, x0, text)."""
+    lines: dict[int, list] = {}
+    for w in page.extract_words():
+        lines.setdefault(round(w["top"]), []).append(w)
+    for top in sorted(lines):
+        ws = sorted(lines[top], key=lambda w: w["x0"])
+        for col in ([w for w in ws if w["x0"] < page.width / 2], [w for w in ws if w["x0"] >= page.width / 2], ws):
+            if col:
+                yield col[0]["top"], col[0]["x0"], " ".join(w["text"] for w in col)
+
+
+def _is_appendix_heading(text: str) -> bool:
+    return (len(text) < 60 and "," not in text and "arxiv" not in text.lower()
+            and not re.search(r"\b(19|20)\d\d\b", text) and not text.endswith(".")
+            and not re.search(r"\b[A-Z]\.\s*[A-Z][a-z]|\bet al\b|\w\.\s", text[2:])  # an author or a citation
+            and bool(APPENDIX.match(text)))
+
+
+def references_start(pdf) -> tuple | None:
+    """(page, top, x0, page width, end) for the reference list: its first 'References' heading line from page 2 on,
+    and end = (page, top, x0) of the first appendix heading after it (None: the list runs to the last page)."""
+    start = None
+    for n, page in enumerate(pdf.pages[1:], 2):
+        for top, x0, text in _heading_lines(page):
+            if start is None:
+                if REFERENCES.match(text):
+                    start = (n, top, x0, page.width)
+            elif _is_appendix_heading(text) and (n, _col(x0, page.width), top) > (
+                    start[0], _col(start[2], start[3]), start[1]):
+                return (*start, (n, top, x0))
+    return (*start, None) if start else None
+
+
+def _col(x0: float, width: float) -> int:
+    return int(x0 >= width / 2)
+
+
+def _after(page: int, box, mark: tuple, width: float) -> bool:
+    """Whether a box comes at or after a (page, top, x0) mark in reading order (two columns allowed)."""
+    p, top, x0 = mark
+    if page != p:
+        return page > p
+    return (_col(box[0], width), box[1]) >= (_col(x0, width), top - 1)
+
+
+def in_references(refs, page: int, box) -> bool:
+    """Whether a quote box lies inside the reference list: on or after its heading, before any appendix heading."""
+    if refs is None:
+        return False
+    start_page, top, x0, width, end = refs
+    return _after(page, box, (start_page, top, x0), width) and not (end and _after(page, box, end, width))
+
+
 def paper_title(pdf_path: Path) -> str:
     """The title: the biggest text on page 1, in the top half, in reading order. A size whose text is shorter
     than 3 words or 15 characters (a logo letter, a drop cap) is skipped for the next size down."""
@@ -399,6 +470,8 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
     marks = []  # (page, quote, comment, bbox) for the highlights
     links = []
     with pdfplumber.open(paper.pdf) as pdf:
+        refs = references_start(pdf)
+        in_refs = 0
         for f in facts:
             if f.kind not in rows or not 1 <= f.page <= len(pdf.pages):
                 continue  # benchmarks are Terms, not rows
@@ -410,6 +483,9 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
             box = boxes[0]
             if box[3] - box[1] > 150:
                 continue  # a box this tall is a false match, not one sentence
+            if in_references(refs, f.page, box):
+                in_refs += 1
+                continue  # a reference-list entry, not the paper's own statement
             ref = {"sha256": paper.sha256, "page": f.page, "bbox": box, "quote": f.quote}
             if f.kind == "result":
                 if f.value is not None and f.metric and f.benchmark:
@@ -424,7 +500,9 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
             if len(full) > len(row["title"]):
                 row["title"] = full  # prefer the spelled-out name as the title
             add_ref(row, ref)
-            if f.kind == "model" and f.trained_on and f.role:
+            if f.kind == "model" and f.trained_on and f.role and not quote_names(f.quote, f.trained_on):
+                print(f"skipped link {key} -> {canonical(f.trained_on)[0]}: the quote does not name {f.trained_on}")
+            elif f.kind == "model" and f.trained_on and f.role:
                 links.append((iri, f"{ctx.iri_base}datasets/{canonical(f.trained_on)[0]}", f.role, ref))
             if f.kind == "dataset":
                 for c in f.collection:
@@ -432,6 +510,8 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
                         row["collection"].append(COLLECTION[c])
             marks.append((f.page, f.quote, f"{f.kind}: {f.entity}", box))
 
+    if in_refs:
+        print(f"skipped {in_refs} fact(s) quoted from the reference list (from page {refs[0]})")
     for by_iri in (rows["model"], rows["dataset"]):
         for row in by_iri.values():
             aliases = sorted(n for n in row.pop("names") if n != row["title"])
