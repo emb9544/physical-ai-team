@@ -1,0 +1,418 @@
+[
+ {
+  "paper": "2212.06817",
+  "model": "RT-1",
+  "dataset": "RT-1 robot dataset",
+  "role": "pretraining",
+  "page": 7,
+  "quote": "Our primary dataset consists of ∼130k robot demonstrations, collected with a fleet of 13 robots over the course of 17 months."
+ },
+ {
+  "paper": "2304.13705",
+  "model": "ACT",
+  "dataset": "ACT ALOHA demonstrations",
+  "role": "pretraining",
+  "page": 8,
+  "quote": "We record 50 demonstrations for each task, except for Thread Velcro which has 100."
+ },
+ {
+  "paper": "2304.13705",
+  "model": "ACT",
+  "dataset": "ACT simulated demonstrations",
+  "role": "pretraining",
+  "page": 8,
+  "quote": "For the two simulated tasks, we collect two types of demonstrations: one type with a scripted policy and one with human demonstrations."
+ },
+ {
+  "paper": "2307.15818",
+  "model": "RT-2",
+  "dataset": "WebLI",
+  "role": "web-data-co-fine-tuning",
+  "page": 19,
+  "quote": "The bulk of this data consists of the WebLI dataset, which is around 10B image-text pairs across 109 languages"
+ },
+ {
+  "paper": "2307.15818",
+  "model": "RT-2",
+  "dataset": "RT-1 robot dataset",
+  "role": "web-data-co-fine-tuning",
+  "page": 7,
+  "quote": "We combine it with the robot demonstration data from Brohan et al."
+ },
+ {
+  "paper": "2310.08864",
+  "model": "RT-1-X",
+  "dataset": "Open X-Embodiment",
+  "role": "cross-embodiment-pretraining",
+  "page": 5,
+  "quote": "Note that the robotics data mixture used in our experiments includes 9 embodiments which is fewer than the entire Open X-Embodiment dataset (22)"
+ },
+ {
+  "paper": "2409.12514",
+  "model": "TinyVLA",
+  "dataset": "LLaVA vision-language data",
+  "role": "pretraining",
+  "page": 2,
+  "quote": "We then followed the training pipeline of LLaVA [13], using their vision-language dataset to train this family of VLMs."
+ },
+ {
+  "paper": "2409.12514",
+  "model": "TinyVLA",
+  "dataset": "MetaWorld",
+  "role": "lora-fine-tuning",
+  "page": 3,
+  "quote": "All methods are trained in a multi-task learning fashion with 50 demonstrations."
+ },
+ {
+  "paper": "2409.12514",
+  "model": "TinyVLA",
+  "dataset": "TinyVLA real-robot dataset",
+  "role": "lora-fine-tuning",
+  "page": 4,
+  "quote": "We collect the dataset through teleoperation."
+ },
+ {
+  "paper": "2410.24164",
+  "model": "π0",
+  "dataset": "pi0 dataset",
+  "role": "pretraining",
+  "page": 5,
+  "quote": "The pre-training mixture consists of a subset of OXE [10] and the π dataset."
+ },
+ {
+  "paper": "2410.24164",
+  "model": "π0",
+  "dataset": "Open X-Embodiment",
+  "role": "cross-embodiment-pretraining",
+  "page": 5,
+  "quote": "We use a subset of OXE, which we refer to as OXE Magic Soup [24]."
+ },
+ {
+  "paper": "2410.24164",
+  "model": "π0",
+  "dataset": "pi0 post-training data",
+  "role": "fine-tuning",
+  "page": 6,
+  "quote": "In the post-training phase, we fine-tune our model with a smaller task-specific dataset to specialize it to particular downstream applications."
+ },
+ {
+  "paper": "2412.14058",
+  "model": "RoboVLMs",
+  "dataset": "Open X-Embodiment",
+  "role": "co-training",
+  "page": 19,
+  "quote": "OXE Co-Train Co-trains the VLA on OXE dataset [33]"
+ },
+ {
+  "paper": "2412.14058",
+  "model": "RoboVLMs",
+  "dataset": "BridgeData V2",
+  "role": "fine-tuning",
+  "page": 12,
+  "quote": "Bridge Finetune, which finetunes the policy with the entire Bridge-V2 dataset"
+ },
+ {
+  "paper": "2412.14058",
+  "model": "RoboVLMs",
+  "dataset": "RT-1 robot dataset",
+  "role": "fine-tuning",
+  "page": 19,
+  "quote": "RT Finetune finetunes the VLA on the full RT dataset (tested tasks included)"
+ },
+ {
+  "paper": "2501.09747",
+  "model": "π0-FAST",
+  "dataset": "LIBERO",
+  "role": "fine-tuning",
+  "page": 17,
+  "quote": "We evaluate on the Libero-Spatial, Libero-Object, Libero-Goal and Libero-Long benchmarking suites and use the corresponding datasets provided by the authors for training."
+ },
+ {
+  "paper": "2502.19645",
+  "model": "OpenVLA-OFT",
+  "dataset": "LIBERO",
+  "role": "lora-fine-tuning",
+  "page": 5,
+  "quote": "We use four task suites—LIBERO-Spatial, LIBERO-Object, LIBEROGoal, and LIBERO-Long—each providing 500 expert demonstrations across 10 tasks"
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "GR00T N1 Humanoid Pre-Training Dataset",
+  "role": "pretraining",
+  "page": 9,
+  "quote": "Our internally collected dataset covers a broad range of general manipulation tasks, focused on Fourier GR1 through teleoperation."
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "Open X-Embodiment",
+  "role": "cross-embodiment-pretraining",
+  "page": 9,
+  "quote": "Open X-Embodiment Collaboration et al. (2024) is a widely used cross-embodiment dataset for robot manipulation."
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "BridgeData V2",
+  "role": "pretraining",
+  "page": 9,
+  "quote": "We include the RT-1 (Brohan et al., 2022), Bridge-v2 (Walke et al., 2023), Language Table (Lynch et al., 2022), DROID (Khazatsky et al., 2024)"
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "Language-Table",
+  "role": "pretraining",
+  "page": 9,
+  "quote": "We include the RT-1 (Brohan et al., 2022), Bridge-v2 (Walke et al., 2023), Language Table (Lynch et al., 2022), DROID (Khazatsky et al., 2024)"
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "DROID",
+  "role": "pretraining",
+  "page": 9,
+  "quote": "We include the RT-1 (Brohan et al., 2022), Bridge-v2 (Walke et al., 2023), Language Table (Lynch et al., 2022), DROID (Khazatsky et al., 2024)"
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "RT-1 robot dataset",
+  "role": "pretraining",
+  "page": 9,
+  "quote": "We include the RT-1 (Brohan et al., 2022), Bridge-v2 (Walke et al., 2023), Language Table (Lynch et al., 2022), DROID (Khazatsky et al., 2024)"
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "AgiBot World",
+  "role": "pretraining",
+  "page": 9,
+  "quote": "AgiBot-World-Contributors et al. (2025) is a large-scale dataset of trajectories from 100 robots."
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "GR00T simulation trajectories",
+  "role": "pretraining",
+  "page": 10,
+  "quote": "Using this system, we generate 10,000 new demonstrations for each (source, target) receptacle pair in our pre-training task regime"
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "Ego4D",
+  "role": "pretraining",
+  "page": 11,
+  "quote": "Ego4D is a large-scale egocentric video dataset that includes diverse recordings of everyday"
+ },
+ {
+  "paper": "2503.14734",
+  "model": "GR00T N1",
+  "dataset": "GR00T post-training data",
+  "role": "fine-tuning",
+  "page": 8,
+  "quote": "In the post-training phase, we fine-tune our pre-trained model on datasets corresponding to each single embodiment."
+ },
+ {
+  "paper": "2504.16054",
+  "model": "π0.5",
+  "dataset": "pi0.5 mobile manipulator data",
+  "role": "pretraining",
+  "page": 6,
+  "quote": "Diverse Mobile Manipulator data (MM)."
+ },
+ {
+  "paper": "2504.16054",
+  "model": "π0.5",
+  "dataset": "pi0.5 multi-environment data",
+  "role": "pretraining",
+  "page": 6,
+  "quote": "Diverse Multi-Environment non-mobile robot data (ME)."
+ },
+ {
+  "paper": "2504.16054",
+  "model": "π0.5",
+  "dataset": "pi0.5 cross-embodiment laboratory data",
+  "role": "pretraining",
+  "page": 6,
+  "quote": "Cross-Embodiment laboratory data (CE)."
+ },
+ {
+  "paper": "2504.16054",
+  "model": "π0.5",
+  "dataset": "Open X-Embodiment",
+  "role": "cross-embodiment-pretraining",
+  "page": 6,
+  "quote": "We also include the open-source OXE dataset [15]."
+ },
+ {
+  "paper": "2504.16054",
+  "model": "π0.5",
+  "dataset": "pi0.5 web data",
+  "role": "co-training",
+  "page": 6,
+  "quote": "Finally we include a diverse set of web data involving image captioning (CapsFusion [87], COCO [12]), question answering (Cambrian-7M [77], PixMo [19], VQAv2 [32])"
+ },
+ {
+  "paper": "2504.16054",
+  "model": "π0.5",
+  "dataset": "pi0.5 mobile manipulator data",
+  "role": "fine-tuning",
+  "page": 7,
+  "quote": "The post-training action dataset consists of the MM and ME robot data, filtered down to successful episodes that are below a fixed length threshold."
+ },
+ {
+  "paper": "2506.01844",
+  "model": "SmolVLA",
+  "dataset": "SmolVLA community datasets",
+  "role": "pretraining",
+  "page": 5,
+  "quote": "In this work, we selected a subset of 481 community datasets obtained from Hugging Face, filtered according to embodiment type, episode count"
+ },
+ {
+  "paper": "2506.01844",
+  "model": "SmolVLA",
+  "dataset": "MetaWorld",
+  "role": "fine-tuning",
+  "page": 8,
+  "quote": "we collected a new dataset for MetaWorld (Yu et al., 2020) comprising of 50 demonstrations for each of the 50 tasks."
+ },
+ {
+  "paper": "2506.01844",
+  "model": "SmolVLA",
+  "dataset": "LIBERO",
+  "role": "fine-tuning",
+  "page": 8,
+  "quote": "We use a dataset (Kim et al., 2024; Pertsch et al., 2025)1 containing 1,693 episodes covering all tasks"
+ },
+ {
+  "paper": "2506.01844",
+  "model": "SmolVLA",
+  "dataset": "SmolVLA SO-100 datasets",
+  "role": "fine-tuning",
+  "page": 8,
+  "quote": "we collected three datasets using the SO-100 robot arm (Knight et al.) and 1 with SO-101 arm"
+ },
+ {
+  "paper": "2509.09674",
+  "model": "SimpleVLA-RL",
+  "dataset": "LIBERO",
+  "role": "fine-tuning",
+  "page": 11,
+  "quote": "For the four task suites of LIBERO, we perform SFT using all 500 demonstrations per task suite"
+ },
+ {
+  "paper": "2509.09674",
+  "model": "SimpleVLA-RL",
+  "dataset": "RoboTwin 1.0",
+  "role": "fine-tuning",
+  "page": 11,
+  "quote": "For RoboTwin1.0, we use 50 demonstrations per task for single-task SFT"
+ },
+ {
+  "paper": "2509.09674",
+  "model": "SimpleVLA-RL",
+  "dataset": "RoboTwin 2.0",
+  "role": "fine-tuning",
+  "page": 11,
+  "quote": "For RoboTwin2.0, we use 1,000 demonstrations per task for SFT"
+ },
+ {
+  "paper": "2303.04137",
+  "model": "Diffusion Policy",
+  "dataset": "BlockPush",
+  "role": "pretraining",
+  "page": 7,
+  "quote": "BlockPush uses 1000 episodes of scripted demonstrations."
+ },
+ {
+  "paper": "2303.04137",
+  "model": "Diffusion Policy",
+  "dataset": "Franka Kitchen",
+  "role": "pretraining",
+  "page": 7,
+  "quote": "the Franka Kitchen environment contains 7 objects for interaction and comes with a human demonstration dataset of 566 demonstrations"
+ },
+ {
+  "paper": "2303.04137",
+  "model": "Diffusion Policy",
+  "dataset": "Robomimic",
+  "role": "pretraining",
+  "page": 6,
+  "quote": "The benchmark consists of 5 tasks with a proficient human (PH) teleoperated demonstration dataset for each"
+ },
+ {
+  "paper": "2412.10345",
+  "model": "TraceVLA",
+  "dataset": "BridgeData V2",
+  "role": "fine-tuning",
+  "page": 5,
+  "quote": "we applied our visual trace generation pipeline to the following training datasets: BridgeData-v2 (Walke et al., 2023), Google RT1 Robot datasets"
+ },
+ {
+  "paper": "2412.10345",
+  "model": "TraceVLA",
+  "dataset": "RT-1 robot dataset",
+  "role": "fine-tuning",
+  "page": 5,
+  "quote": "we applied our visual trace generation pipeline to the following training datasets: BridgeData-v2 (Walke et al., 2023), Google RT1 Robot datasets"
+ },
+ {
+  "paper": "2410.07864",
+  "model": "RDT-1B",
+  "dataset": "RH20T",
+  "role": "pretraining",
+  "page": 21,
+  "quote": "The other data come from RH20T (Fang et al., 2023), RoboSet (Kumar et al., 2024), BridgeData V2 (Walke et al., 2023), and Open X-Embodiment"
+ },
+ {
+  "paper": "2410.07864",
+  "model": "RDT-1B",
+  "dataset": "RoboSet",
+  "role": "pretraining",
+  "page": 21,
+  "quote": "The other data come from RH20T (Fang et al., 2023), RoboSet (Kumar et al., 2024), BridgeData V2 (Walke et al., 2023), and Open X-Embodiment"
+ },
+ {
+  "paper": "2410.07864",
+  "model": "RDT-1B",
+  "dataset": "BridgeData V2",
+  "role": "pretraining",
+  "page": 21,
+  "quote": "The other data come from RH20T (Fang et al., 2023), RoboSet (Kumar et al., 2024), BridgeData V2 (Walke et al., 2023), and Open X-Embodiment"
+ },
+ {
+  "paper": "2410.07864",
+  "model": "RDT-1B",
+  "dataset": "Open X-Embodiment",
+  "role": "cross-embodiment-pretraining",
+  "page": 21,
+  "quote": "The other data come from RH20T (Fang et al., 2023), RoboSet (Kumar et al., 2024), BridgeData V2 (Walke et al., 2023), and Open X-Embodiment"
+ },
+ {
+  "paper": "2410.07864",
+  "model": "RDT-1B",
+  "dataset": "DROID",
+  "role": "pretraining",
+  "page": 20,
+  "quote": "DROID (Khazatsky et al., 2024) is a large-scale multi-task dataset with 76K trajectories and 564 scenes."
+ },
+ {
+  "paper": "2410.07864",
+  "model": "RDT-1B",
+  "dataset": "Mobile ALOHA Dataset",
+  "role": "pretraining",
+  "page": 21,
+  "quote": "Mobile ALOHA Dataset (Fu et al., 2024) is a bimanual dataset containing 1K+ trajectories collected by the Mobile ALOHA robot."
+ },
+ {
+  "paper": "2410.07864",
+  "model": "RDT-1B",
+  "dataset": "RDT bimanual fine-tuning dataset",
+  "role": "fine-tuning",
+  "page": 2,
+  "quote": "we fine-tuned the RDT on a self-collected multi-task bimanual dataset comprising over 6K+ trajectories"
+ }
+]

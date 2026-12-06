@@ -246,12 +246,21 @@ def ingest(ctx: Context, pdf: Path, agent: Agent[Chunk, ChunkFacts], context: in
             print(f"not writing {cache}: {len(skipped)} chunk(s) skipped, pages {skipped}; rerun to retry them")
         else:
             cache.write_text(json.dumps([x.model_dump() for x in facts]))
-    from .training import as_facts  # the training pass's links and collection quotes, if it has run
-    extra = as_facts(Path("facts-cache") / f"{paper.arxiv_id}.training.json")
-    if extra:
-        print(f"{len(extra)} facts from the training pass")
-    rows = write_rows(ctx, paper, facts + extra)
+    extra, reviewed = training_facts(paper)
+    # reviewed only when there are reviewed links, so a write_rows with the starter's three arguments still works
+    rows = write_rows(ctx, paper, facts + extra, reviewed=reviewed) if reviewed else write_rows(ctx, paper, facts + extra)
     return Ingested(paper, facts + extra, rows, check(ctx, rows))
+
+
+def training_facts(paper: Paper) -> tuple[list[Fact], set[tuple[str, str]]]:
+    """The finder's facts (facts-cache/<id>.training.json) plus the hand-reviewed links for this paper, and the
+    (quote, dataset) keys of the reviewed ones, which skip the quote-names-the-dataset check."""
+    from .training import as_facts, manual_facts
+    found = as_facts(Path("facts-cache") / f"{paper.arxiv_id}.training.json")
+    manual = manual_facts(paper.pdf)  # raises if a reviewed quote is not verbatim on its page
+    if found or manual:
+        print(f"{len(found)} facts from the training pass, {len(manual)} reviewed links")
+    return found + manual, {(f.quote, f.trained_on) for f in manual}
 
 
 def check(ctx: Context, rows: list[str]) -> Checked:
@@ -482,7 +491,8 @@ def dataset_keys(tools: KdbTools) -> dict[str, str]:
     return out
 
 
-def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
+def write_rows(ctx: Context, paper: Paper, facts: list[Fact], reviewed: set[tuple[str, str]] = frozenset()) -> list[str]:
+    """reviewed: (quote, dataset) of hand-reviewed links, which need not name the dataset in the quote."""
     rows: dict[str, dict[str, dict]] = {"paper": {}, "model": {}, "dataset": {}, "result": {}}
     pending = []
     marks = []  # (page, quote, comment, bbox) for the highlights
@@ -518,7 +528,8 @@ def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
             if len(full) > len(row["title"]):
                 row["title"] = full  # prefer the spelled-out name as the title
             add_ref(row, ref)
-            if f.kind == "model" and f.trained_on and f.role and not quote_names(f.quote, f.trained_on):
+            if (f.kind == "model" and f.trained_on and f.role and (f.quote, f.trained_on) not in reviewed
+                    and not quote_names(f.quote, f.trained_on)):
                 print(f"skipped link {key} -> {canonical(f.trained_on)[0]}: the quote does not name {f.trained_on}")
             elif f.kind == "model" and f.trained_on and f.role:
                 links.append((iri, f"{ctx.iri_base}datasets/{canonical(f.trained_on)[0]}", f.role, ref))

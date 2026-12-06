@@ -136,8 +136,15 @@ def test_question_and_analysis_sentences_are_rejected():
     assert T.ANALYSIS.search("to demonstrate our successful decoupling")
 
 
-def test_training_role_is_not_written_until_it_is_an_ontology_term(tmp_path):
+def test_training_role_is_mapped_to_an_ontology_role(tmp_path):
+    assert T.training_role("2504.19854", "Open X-Embodiment", "we train NORA on the OXE dataset") == \
+        "cross-embodiment-pretraining"
+    assert T.training_role("2501.09747", "DROID", "We train on all successful episodes from the DROID dataset") == \
+        "pretraining"
+    assert T.training_role("2307.15818", "Language-Table", "our model is trained on the Language-Table datasets") == \
+        "fine-tuning"
+    assert T.training_role("x", "Language-Table", "we co-fine-tune on Language-Table") == "co-training"
     f = tmp_path / "x.training.json"
-    f.write_text(json.dumps({"links": [{"quote": "q", "page": 5, "model": "NORA", "dataset": "Open X-Embodiment",
-                                        "role": "training"}], "collections": []}))
-    assert T.as_facts(f) == []
+    f.write_text(json.dumps({"paper": "2504.19854", "collections": [], "links": [
+        {"quote": "q", "page": 5, "model": "NORA", "dataset": "Open X-Embodiment", "role": "training"}]}))
+    assert [x.role for x in T.as_facts(f)] == ["cross-embodiment-pretraining"]

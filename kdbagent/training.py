@@ -322,21 +322,82 @@ def find(pdf: Path, facts: list[Fact]) -> dict:
     return result
 
 
+# The finder's plain "trained on" links have role "training", which is not an ontology role term. The approved
+# mapping: a large Open X-Embodiment corpus is cross-embodiment pretraining; a quote that says co-fine-tuning or
+# co-training is co-training; training from scratch on a large corpus (listed here) is pretraining; anything else
+# starts from a checkpoint and is fine-tuning.
+FROM_SCRATCH = {("2501.09747", "DROID")}
+
+
+def training_role(paper: str, dataset: str, quote: str) -> str:
+    if canonical(dataset)[0] == "open-x-embodiment":
+        return "cross-embodiment-pretraining"
+    if re.search(r"co-?fine-?tun|co-?train", quote, re.I):
+        return "co-training"
+    if (paper, dataset) in FROM_SCRATCH:
+        return "pretraining"
+    return "fine-tuning"
+
+
 def as_facts(path: Path) -> list[Fact]:
     """The finder's links and collection quotes as extra facts for write_rows: a model fact with trained_on and
-    role per link, a dataset fact with collection per collection quote."""
+    role per link, a dataset fact with collection per collection quote. A "training" role is mapped first."""
     if not path.exists():
         return []
     data = json.loads(path.read_text())
     out = []
     for l in data.get("links", []):
-        if l["role"] in ROLE:
+        role = training_role(data.get("paper", ""), l["dataset"], l["quote"]) if l["role"] == "training" else l["role"]
+        if role in ROLE:
             out.append(Fact(quote=l["quote"], page=l["page"], entity=l["model"], kind="model",
-                            sentence=f"{l['model']} is trained on {l['dataset']} ({l['role']}).",
-                            trained_on=l["dataset"], role=l["role"]))
+                            sentence=f"{l['model']} is trained on {l['dataset']} ({role}).",
+                            trained_on=l["dataset"], role=role))
     for c in data.get("collections", []):
         cols = [x for x in c["collection"] if x in COLLECTION]
         if cols:
             out.append(Fact(quote=c["quote"], page=c["page"], entity=c["dataset"], kind="dataset",
                             sentence=f"{c['dataset']} data: {', '.join(cols)}.", collection=cols))
+    return out
+
+
+MANUAL = Path(__file__).resolve().parents[1] / "scripts" / "training_manual.json"
+
+
+class ManualQuoteError(ValueError):
+    """A reviewed training link whose quote is not verbatim on its stated page."""
+
+
+def _page_texts(page) -> list[str]:
+    norm = lambda t: re.sub(r"\s+", " ", t).strip()
+    return [norm(" ".join(sentences(page))), norm(page.extract_text(x_tolerance=1.5) or ""),
+            norm(page.extract_text() or "")]
+
+
+def manual_facts(pdf: Path, path: Path = MANUAL) -> list[Fact]:
+    """The hand-reviewed training links for this paper, as model facts. Each quote must appear verbatim on its
+    stated page (whitespace aside), or this raises: a reviewed link is never written on a quote that moved."""
+    if not path.exists():
+        return []
+    rows = [r for r in json.loads(path.read_text()) if r["paper"] == Path(pdf).stem]
+    if not rows:
+        return []
+    out, bad = [], []
+    with pdfplumber.open(pdf) as doc:
+        for r in rows:
+            if r["role"] not in ROLE:
+                bad.append(f"p{r['page']} {r['model']} -> {r['dataset']}: role {r['role']!r} is not a role term")
+                continue
+            if not 1 <= r["page"] <= len(doc.pages):
+                bad.append(f"p{r['page']} {r['model']} -> {r['dataset']}: no such page")
+                continue
+            q = re.sub(r"\s+", " ", r["quote"]).strip()
+            if not any(q in t for t in _page_texts(doc.pages[r["page"] - 1])):
+                bad.append(f"p{r['page']} {r['model']} -> {r['dataset']}: quote not verbatim on the page: {q!r}")
+                continue
+            out.append(Fact(quote=r["quote"], page=r["page"], entity=r["model"], kind="model",
+                            sentence=f"{r['model']} is trained on {r['dataset']} ({r['role']}).",
+                            trained_on=r["dataset"], role=r["role"]))
+    if bad:
+        raise ManualQuoteError(f"{path.name}: {len(bad)} reviewed link(s) of {Path(pdf).stem} fail:\n  "
+                               + "\n  ".join(bad))
     return out
