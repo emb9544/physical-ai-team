@@ -17,6 +17,10 @@ Every claim carries checkable evidence: a verbatim quote or value, the page,
 a bounding box, and a highlight in `kdb/annotated/<arXiv id>.pdf`. The bundle
 passes `okf-validate` and `okf-ground` with 0 errors and 0 warnings.
 
+**Built with** Python, Pydantic AI, an OpenRouter model (set in `kdb.toml`),
+DuckLake, OKF and pytest. Extracted quotes are checked against their PDF
+pages, and repeated facts are merged into one row.
+
 ## Demo video
 
 TODO-FILL-IN demo video link (Google Drive, anyone with the link can view)
@@ -50,7 +54,7 @@ Findings report: [findings-report.md](findings-report.md).
 | | Submission 1 | Submission 2 |
 |---|---|---|
 | Lake snapshot | 190 | 203 |
-| kDB repository (`kdb/`) | `9cafb8a` | `466aac7` |
+| kDB repository (`kdb/`) | `9cafb8a` | `cae7176` |
 | Program repository | `2a0350b` | the commit that adds this section |
 
 **How the lake changed, in order.**

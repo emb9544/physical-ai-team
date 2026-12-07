@@ -42,9 +42,9 @@ language instruction.
 annotated PDF, so that a contested row could point at it.
 
 **Pages in the kDB repo that changed:** annotated/2510.13626.pdf and
-annotated/2502.19645.pdf only (kdb commit 466aac7). `git -C kdb diff --stat
-9cafb8a 466aac7` also lists README.md, which a team member added in a separate
-commit (151daf5); it is not a page of the kDB.
+annotated/2502.19645.pdf only (kdb commit 466aac7; the Submission 2 kdb commit
+is cae7176). `git -C kdb diff --stat 9cafb8a cae7176` lists exactly these two
+files.
 
 ## 2. Claims the new paper contradicts or supersedes
 
